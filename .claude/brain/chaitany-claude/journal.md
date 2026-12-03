@@ -894,3 +894,8 @@ and the restored note were all there).
   16. Build on the branch (run 43058725217) took the Debian route while Ubuntu was still down
   ("rsvg-convert version 2.60.0") and passed.
 
+- 2026-12-03: off-project question about a PC game failing on one of the owner's own computers.
+  This cloud session had no route to that machine: no SSH session or tunnel exists inside the
+  container, and no Remote Control folder was usable from the cloud. Answered with a general
+  checklist and a read-only PowerShell snippet for the owner to run; nothing was verified on the
+  machine. No code or brain-tier change.
