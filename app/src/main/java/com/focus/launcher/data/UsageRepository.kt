@@ -37,6 +37,14 @@ class DayUsage(
 
     val total: Long = perHour.sum()
 
+    /**
+     * The same day without [packages]: what screen time shows when the user has asked for some apps
+     * not to count (Settings → Weekly review → Not counted). Unlocks stay: they are not per app.
+     */
+    fun without(packages: Set<String>): DayUsage =
+        if (packages.isEmpty() || appHours.keys.none { it in packages }) this
+        else DayUsage(date, appHours.filterKeys { it !in packages }, unlocks)
+
     fun topApps(n: Int): List<Pair<String, Long>> =
         perApp.entries.asSequence().filter { it.value >= 1000 }
             .sortedByDescending { it.value }.take(n).map { it.key to it.value }.toList()

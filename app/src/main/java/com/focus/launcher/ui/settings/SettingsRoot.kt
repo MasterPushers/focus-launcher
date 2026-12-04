@@ -85,6 +85,7 @@ object Routes {
     const val TIMERS = "timers"
     const val TIMER_APPS = "timerapps"
     const val WEEKLY = "weekly"
+    const val NOT_COUNTED = "notcounted"
     const val APPEARANCE = "appearance"
     const val GESTURES = "gestures"
     const val ABOUT = "about"
@@ -136,6 +137,7 @@ fun SettingsRoot(settings: Settings, startRoute: String?, onExit: () -> Unit) {
             Routes.TIMERS -> TimersPage(settings, apps, status, back, go)
             Routes.TIMER_APPS -> TimerAppsPage(settings, apps, back, go)
             Routes.WEEKLY -> WeeklyPage(settings, status, back, go)
+            Routes.NOT_COUNTED -> NotCountedPage(settings, apps, back)
             Routes.APPEARANCE -> AppearancePage(settings, back)
             Routes.GESTURES -> GesturesPage(settings, status, back, go)
             Routes.ABOUT -> AboutPage(back, go)
@@ -164,7 +166,7 @@ private fun MainPage(settings: Settings, appCount: Int, status: SetupStatus, onB
         SettingRow("Home screen", subtitle = "Clock, sections, fast apps, corner shortcuts", onClick = { go(Routes.HOME) })
         SettingRow("App drawer", subtitle = "Keyboard, search, recently installed, hidden apps", value = "$appCount apps", onClick = { go(Routes.DRAWER) })
         SettingRow("Gestures", subtitle = "Swipes, double tap, keyboard in the drawer", onClick = { go(Routes.GESTURES) })
-        SettingRow("Appearance", subtitle = "Black or white, typeface, text size", onClick = { go(Routes.APPEARANCE) })
+        SettingRow("Appearance", subtitle = "Black, white or as the phone, typeface, text size", onClick = { go(Routes.APPEARANCE) })
         Section("Focus")
         SettingRow(
             "App timers",
@@ -174,7 +176,7 @@ private fun MainPage(settings: Settings, appCount: Int, status: SetupStatus, onB
         )
         SettingRow(
             "Weekly review",
-            subtitle = "A look back at the end of every week",
+            subtitle = "A look back at the end of every week, and which apps count as screen time",
             value = if (settings.weeklyEnabled) "On" else "Off",
             onClick = { go(Routes.WEEKLY) },
         )
@@ -248,7 +250,7 @@ private fun AboutPage(onBack: () -> Unit, go: (String) -> Unit) {
                 "Swipe left on the home screen for all apps.",
                 "Long-press any app for its menu: timer, rename, hide, fast apps.",
                 "Long-press empty space on the home screen to open these settings.",
-                "Long-press a corner shortcut to change it.",
+                "Long-press a corner shortcut for its menu; “Change shortcut” is at the top.",
                 "Tap the clock for alarms, the date for your calendar, the day bar for details.",
             )) {
                 T("–  $tip", Modifier.padding(vertical = 4.dp), size = 15.sp, color = c.dim, lineHeight = 22.sp)

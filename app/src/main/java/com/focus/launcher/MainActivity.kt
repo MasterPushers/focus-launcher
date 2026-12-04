@@ -45,6 +45,9 @@ import com.focus.launcher.ui.launchApp
 import com.focus.launcher.ui.openWebSearch
 import com.focus.launcher.ui.theme.FocusTheme
 import com.focus.launcher.ui.theme.applyFocusWindow
+import com.focus.launcher.ui.theme.darkNow
+import com.focus.launcher.ui.theme.systemDark
+import com.focus.launcher.data.darkFor
 import com.focus.launcher.util.Perms
 import kotlin.math.abs
 import kotlin.math.absoluteValue
@@ -59,7 +62,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        Graph.settings.value.let { applyFocusWindow(it.dark, it.hideStatusBar) }
+        Graph.settings.value.let { applyFocusWindow(it.darkFor(systemDark()), it.hideStatusBar) }
         // First start ever: the introduction, once. Marked as seen here already, so that pressing
         // Home in the middle of it never brings it back.
         if (savedInstanceState == null && !Graph.state.tutorialSeen) {
@@ -68,7 +71,10 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             val settings by Graph.settings.flow.collectAsStateWithLifecycle()
-            LaunchedEffect(settings.dark, settings.hideStatusBar) { applyFocusWindow(settings.dark, settings.hideStatusBar) }
+            // Following the system theme: the activity is not recreated when dark mode changes
+            // (configChanges), so the window and its bars are redone here.
+            val dark = settings.darkNow()
+            LaunchedEffect(dark, settings.hideStatusBar) { applyFocusWindow(dark, settings.hideStatusBar) }
             FocusTheme(settings) { Launcher(settings, homePresses) }
         }
     }
@@ -102,6 +108,8 @@ private fun Launcher(settings: Settings, homePresses: Flow<Unit>) {
     val drawerActive by remember { derivedStateOf { if (pagerDragged) pager.settledPage == 1 else pager.targetPage == 1 } }
     var query by remember { mutableStateOf("") }
     var menuApp by remember { mutableStateOf<AppEntry?>(null) }
+    // Set when that menu was opened from a corner shortcut: true = left, false = right.
+    var menuCorner by remember { mutableStateOf<Boolean?>(null) }
     var wantsSearchFocus by remember { mutableStateOf(false) }
     var resumeCount by remember { mutableIntStateOf(0) }
     var usageAccess by remember { mutableStateOf(Perms.hasUsageAccess()) }
@@ -214,7 +222,8 @@ private fun Launcher(settings: Settings, homePresses: Flow<Unit>) {
                     pendingReview = pendingReview,
                     resumeCount = resumeCount,
                     onLaunch = launch,
-                    onAppMenu = { Graph.state.did(Tip.APP_MENU); menuApp = it },
+                    onAppMenu = { Graph.state.did(Tip.APP_MENU); menuCorner = null; menuApp = it },
+                    onCornerMenu = { app, left -> menuCorner = left; menuApp = app },
                     onOpenDrawer = { focusSearch ->
                         wantsSearchFocus = focusSearch
                         scope.launch { pager.animateScrollToPage(1) }
@@ -234,7 +243,7 @@ private fun Launcher(settings: Settings, homePresses: Flow<Unit>) {
                     wantsSearchFocus = wantsSearchFocus,
                     onSearchFocusHandled = { wantsSearchFocus = false },
                     onLaunch = launch,
-                    onAppMenu = { Graph.state.did(Tip.APP_MENU); menuApp = it },
+                    onAppMenu = { Graph.state.did(Tip.APP_MENU); menuCorner = null; menuApp = it },
                     hint = tip?.takeIf { it == Tip.APP_MENU }?.let { it.gesture + "  →  " + it.result },
                 )
             }
@@ -248,6 +257,7 @@ private fun Launcher(settings: Settings, homePresses: Flow<Unit>) {
             today = today,
             onDismiss = { menuApp = null },
             onOpenSetup = { context.startActivity(SettingsActivity.intent(context, "setup")) },
+            corner = menuCorner,
         )
     }
 }

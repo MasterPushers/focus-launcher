@@ -47,6 +47,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -71,6 +72,7 @@ import com.focus.launcher.ui.components.focusTextStyle
 import com.focus.launcher.ui.components.hasColourGlyphs
 import com.focus.launcher.ui.components.monochrome
 import com.focus.launcher.ui.components.press
+import com.focus.launcher.ui.searchWebFor
 import com.focus.launcher.ui.theme.LocalFocusColors
 import com.focus.launcher.util.formatDuration
 import com.focus.launcher.util.formatMinutes
@@ -104,6 +106,7 @@ fun DrawerScreen(
     hint: String? = null,
 ) {
     val c = LocalFocusColors.current
+    val context = LocalContext.current
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val searchFocus = remember { FocusRequester() }
@@ -217,7 +220,10 @@ fun DrawerScreen(
                     autoCorrectEnabled = false,
                     imeAction = ImeAction.Go,
                 ),
-                keyboardActions = KeyboardActions(onAny = { results.firstOrNull()?.takeIf { searching }?.let(onLaunch) }),
+                // Go opens the best match; with no app matching, it searches the web for the words.
+                keyboardActions = KeyboardActions(onAny = {
+                    if (searching) results.firstOrNull()?.let(onLaunch) ?: searchWebFor(context, query)
+                }),
                 decorationBox = { inner ->
                     Box {
                         if (query.isEmpty()) T("Search", size = 18.sp, color = c.faint, maxLines = 1)
@@ -271,6 +277,17 @@ fun DrawerScreen(
                         T(
                             if (!loaded) "Loading…" else if (searching) "No app matches “${query.trim()}”" else "No apps",
                             Modifier.padding(horizontal = 30.dp, vertical = 20.dp), size = 16.sp, color = c.dim,
+                        )
+                    }
+                }
+                // The words typed can also go to the web (issue 31): one quiet line under the apps.
+                if (searching) {
+                    item(key = "web") {
+                        T(
+                            "Search the web for “${query.trim()}”  →",
+                            Modifier.fillMaxWidth().press { searchWebFor(context, query) }
+                                .padding(start = 30.dp, end = 30.dp, top = 16.dp, bottom = 12.dp),
+                            size = 16.sp, color = c.dim, maxLines = 2, lineHeight = 22.sp,
                         )
                     }
                 }

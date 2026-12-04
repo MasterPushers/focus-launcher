@@ -6,6 +6,7 @@ import android.app.SearchManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
@@ -97,6 +98,24 @@ fun launchApp(context: Context, scope: CoroutineScope, entry: AppEntry) {
             start(context, entry)
         }
     }
+}
+
+/**
+ * Searches the web for [query], typed in the drawer (issue 31): the phone's web search app takes
+ * it (the default browser where that is what handles web searches), else its search box, else the
+ * results page in whichever browser handles links.
+ */
+fun searchWebFor(context: Context, query: String) {
+    val q = query.trim()
+    if (q.isEmpty()) return openWebSearch(context)
+    val ok = Perms.start(
+        context,
+        Intent(Intent.ACTION_WEB_SEARCH).putExtra(SearchManager.QUERY, q),
+        Intent(SearchManager.INTENT_ACTION_GLOBAL_SEARCH).putExtra(SearchManager.QUERY, q),
+        Intent(Intent.ACTION_VIEW, "https://www.google.com/search?q=${Uri.encode(q)}".toUri()),
+        options = launchOptions(context),
+    )
+    if (!ok) Toast.makeText(context, "No search app found", Toast.LENGTH_SHORT).show()
 }
 
 /**

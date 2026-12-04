@@ -111,7 +111,12 @@ private fun TodayTab(settings: Settings) {
     val today by Graph.usage.today.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { Graph.usage.refreshToday(maxAgeMs = 0) }
 
-    val usage = today ?: DayUsage.empty(LocalDate.now())
+    val all = today ?: DayUsage.empty(LocalDate.now())
+    // Apps the user asked not to count are left out of every number here, and named at the end.
+    val usage = remember(all, settings.notCounted) { all.without(settings.notCounted) }
+    val leftOut = remember(all, settings.notCounted) {
+        all.perApp.filter { it.key in settings.notCounted && it.value >= 60_000 }.entries.sortedByDescending { it.value }
+    }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp)) {
         VSpace(26.dp)
         T(formatDuration(usage.total), size = 54.sp, weight = FontWeight.Light, maxLines = 1)
@@ -142,6 +147,13 @@ private fun TodayTab(settings: Settings) {
                 note = null,
             )
         }
+        if (leftOut.isNotEmpty()) {
+            VSpace(14.dp)
+            T(
+                "Not counted: " + leftOut.joinToString(", ") { (pkg, ms) -> "${Graph.apps.labelForPackage(pkg)} ${formatDuration(ms)}" },
+                size = 13.sp, color = c.dim, lineHeight = 19.sp,
+            )
+        }
         VSpace(40.dp)
     }
 }
@@ -160,9 +172,9 @@ private fun WeekTab(settings: Settings, initialWeek: LocalDate?) {
     }
     var summary by remember { mutableStateOf<WeekSummary?>(null) }
 
-    LaunchedEffect(weekStart) {
+    LaunchedEffect(weekStart, settings.notCounted) {
         summary = null
-        val days = Graph.usage.loadDays(weekStart.minusDays(7), weekStart.plusDays(6))
+        val days = Graph.usage.loadDays(weekStart.minusDays(7), weekStart.plusDays(6)).mapValues { it.value.without(settings.notCounted) }
         val stats = Graph.limits.stats(weekStart, weekStart.plusDays(6))
         summary = WeekSummary.build(weekStart, today, days, stats) { Graph.apps.labelForPackage(it) }
     }

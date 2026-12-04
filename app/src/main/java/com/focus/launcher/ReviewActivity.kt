@@ -12,6 +12,9 @@ import com.focus.launcher.service.WeeklyReview
 import com.focus.launcher.ui.review.ReviewScreen
 import com.focus.launcher.ui.theme.FocusTheme
 import com.focus.launcher.ui.theme.applyFocusWindow
+import com.focus.launcher.ui.theme.darkNow
+import com.focus.launcher.ui.theme.systemDark
+import com.focus.launcher.data.darkFor
 import java.time.LocalDate
 
 /** Today's screen time and the weekly review. Opened from the home screen or the Sunday notification. */
@@ -28,10 +31,11 @@ class ReviewActivity : ComponentActivity() {
             Graph.state.setPendingReview(null)
             WeeklyReview.dismissNotification(this)
         }
-        applyFocusWindow(Graph.settings.value.dark)
+        applyFocusWindow(Graph.settings.value.darkFor(systemDark()))
         setContent {
             val settings by Graph.settings.flow.collectAsStateWithLifecycle()
-            LaunchedEffect(settings.dark) { applyFocusWindow(settings.dark) }
+            val dark = settings.darkNow()
+            LaunchedEffect(dark) { applyFocusWindow(dark) }
             FocusTheme(settings) {
                 ReviewScreen(settings = settings, initialWeek = week, onBack = ::finish)
             }

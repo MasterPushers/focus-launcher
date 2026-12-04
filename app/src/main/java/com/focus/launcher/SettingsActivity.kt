@@ -11,6 +11,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.focus.launcher.ui.settings.SettingsRoot
 import com.focus.launcher.ui.theme.FocusTheme
 import com.focus.launcher.ui.theme.applyFocusWindow
+import com.focus.launcher.ui.theme.darkNow
+import com.focus.launcher.ui.theme.systemDark
+import com.focus.launcher.data.darkFor
 
 /**
  * All preferences. Reached by long-pressing the home screen, and listed in every app drawer as
@@ -20,10 +23,11 @@ class SettingsActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val startRoute = intent.getStringExtra(EXTRA_ROUTE)
-        applyFocusWindow(Graph.settings.value.dark)
+        applyFocusWindow(Graph.settings.value.darkFor(systemDark()))
         setContent {
             val settings by Graph.settings.flow.collectAsStateWithLifecycle()
-            LaunchedEffect(settings.dark) { applyFocusWindow(settings.dark) }
+            val dark = settings.darkNow()
+            LaunchedEffect(dark) { applyFocusWindow(dark) }
             FocusTheme(settings) {
                 SettingsRoot(settings = settings, startRoute = startRoute, onExit = ::finish)
             }
