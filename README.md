@@ -30,7 +30,11 @@ Built with Kotlin and Jetpack Compose, without the Material library, in about 6,
   battery, or nothing. Long-press the clock to change it.
 - Today's screen time in plain words: a small title, the total ("2h 41m") in large type, and its
   share of the day's 24 hours ("11% of today"), under the clock or in the right half of the split
-  clock. Tapping it opens the review, where the hour-by-hour picture of the day lives.
+  clock. Tapping it opens the review, where the hour-by-hour picture of the day lives. It can be
+  switched off (Settings → Home screen → Sections); the review keeps it.
+- Apps you choose (a map, an alarm clock) can be left out of screen time: Settings → Weekly
+  review → Not counted. They leave the totals on the home screen and in the review; their own
+  timers still work.
 - Optional calendar section: the next events from **one** calendar of your choice. Until you pick,
   Focus shows the main calendar that actually has events coming up (the first "primary" calendar
   on a phone is often an empty local account). The picker can be searched and shows how many
@@ -47,8 +51,10 @@ Built with Kotlin and Jetpack Compose, without the Material library, in about 6,
   Settings → Home screen keeps it there always) and a **note** of a few lines that you tap to edit.
 - Up to 5 "fast apps", as plain text. One that lives in a Work profile carries a small
   briefcase outline after its name, drawn in the text colour: the launcher's one pictogram.
-- Two corner shortcuts (Phone / Camera by default). Long-press one to change it.
+- Two corner shortcuts (Phone / Camera by default). Long-press one for the same menu as any app,
+  with "Change shortcut" on top.
 - Everything you touch lights up softly and fades back (no ripples, no colour).
+- Black, white, or following the phone's dark mode (Settings → Appearance → Theme).
 - Gestures: swipe left = app drawer, swipe right = the phone's web search (the Google search box
   where there is one, like the page left of a stock home screen), swipe up = app search,
   swipe down = notifications, long-press empty space = settings, double tap = lock (on by default;
@@ -59,6 +65,8 @@ Built with Kotlin and Jetpack Compose, without the Material library, in about 6,
 - Search bar, "installed in the last 24 hours", then every app alphabetically with an A–Z scrubber.
 - "Sort" under the search bar reorders the list: A–Z, most used, or most recently used (last 7
   days, from Android's own usage totals). The scrubber only shows for A–Z.
+- What you type can also go to the web: "Search the web for …" under the matching apps, or the
+  keyboard's Go when no app matches. The phone's web search (or default browser) takes it.
 - With an Android Work profile the list splits into **Personal** and **Work** tabs. Search always
   looks through both. Usage inside a Work profile is invisible to apps, so the Work tab stays
   alphabetical.

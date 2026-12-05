@@ -17,6 +17,8 @@ import com.focus.launcher.ui.launchOptions
 import com.focus.launcher.ui.start
 import com.focus.launcher.ui.theme.FocusTheme
 import com.focus.launcher.ui.theme.applyFocusWindow
+import com.focus.launcher.ui.theme.systemDark
+import com.focus.launcher.data.darkFor
 
 /**
  * The wall that goes up when an app's daily time is used. It is raised either by the accessibility
@@ -37,7 +39,7 @@ class BlockActivity : ComponentActivity() {
             finish()
             return
         }
-        applyFocusWindow(Graph.settings.value.dark)
+        applyFocusWindow(Graph.settings.value.darkFor(systemDark()))
         setContent {
             val settings by Graph.settings.flow.collectAsStateWithLifecycle()
             FocusTheme(settings) {

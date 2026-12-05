@@ -1,5 +1,7 @@
 package com.focus.launcher.ui.theme
 
+import android.content.Context
+import android.content.res.Configuration
 import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -10,6 +12,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.IndicationNodeFactory
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Box
@@ -35,6 +38,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.focus.launcher.data.FontChoice
 import com.focus.launcher.data.Settings
+import com.focus.launcher.data.darkFor
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -76,7 +80,7 @@ val LocalTextScale = staticCompositionLocalOf { 1f }
 
 @Composable
 fun FocusTheme(settings: Settings, content: @Composable () -> Unit) {
-    val colors = if (settings.dark) BlackTheme else WhiteTheme
+    val colors = if (settings.darkNow()) BlackTheme else WhiteTheme
     val font = when (settings.font) {
         FontChoice.SANS -> FontFamily.Default
         FontChoice.SERIF -> FontFamily.Serif
@@ -93,6 +97,14 @@ fun FocusTheme(settings: Settings, content: @Composable () -> Unit) {
         Box(Modifier.fillMaxSize().background(colors.bg).semantics { testTagsAsResourceId = true }) { content() }
     }
 }
+
+/** Black or white right now: the fixed choice, or the phone's dark mode when the theme follows it. */
+@Composable
+fun Settings.darkNow(): Boolean = darkFor(isSystemInDarkTheme())
+
+/** The phone's dark mode, for an activity setting up its window before anything is composed. */
+fun Context.systemDark(): Boolean =
+    (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
 
 /** Transparent bars over a black (or white) window, and the optional hidden status bar. */
 fun ComponentActivity.applyFocusWindow(dark: Boolean, hideStatusBar: Boolean = false) {

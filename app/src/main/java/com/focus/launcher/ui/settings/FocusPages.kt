@@ -250,6 +250,14 @@ internal fun WeeklyPage(settings: Settings, status: SetupStatus, onBack: () -> U
             Note("Notifications are off, so the reminder will only show on the home screen.  Open setup  →") { go(Routes.SETUP) }
         }
 
+        Section("Screen time")
+        SettingRow(
+            "Not counted",
+            subtitle = "Apps left out of screen time: on the home screen, in today's view and in the review. A map or an alarm clock, say. Their timers still work.",
+            value = settings.notCounted.size.toString(),
+            onClick = { go(Routes.NOT_COUNTED) },
+        )
+
         Section("")
         SettingRow("Open this week so far", onClick = {
             context.startActivity(ReviewActivity.intent(context, WeekSummary.weekStartOf(LocalDate.now(), settings.weekStartsMonday)))
@@ -265,5 +273,38 @@ internal fun WeeklyPage(settings: Settings, status: SetupStatus, onBack: () -> U
             "Review is ready at", (6..23).map { it to formatHour(it, use24h) }, settings.reviewHour, close,
             subtitle = "On $lastDay, the last day of your week.",
         ) { v -> change { it.copy(reviewHour = v) } }
+    }
+}
+
+// ---- Not counted in screen time (issue 31, issue 50) -----------------------------------------
+
+@Composable
+internal fun NotCountedPage(settings: Settings, apps: List<AppEntry>, onBack: () -> Unit) {
+    var adding by remember { mutableStateOf(false) }
+    // Screen time is kept per package, so one row per package however many launcher entries it has.
+    val packages = remember(apps) { apps.distinctBy { it.packageName } }
+    val left = remember(packages, settings.notCounted) { packages.filter { it.packageName in settings.notCounted }.sortedBy { it.label.lowercase() } }
+    // An app that was uninstalled meanwhile can still be in the list; it is named by its package.
+    val gone = settings.notCounted - packages.mapTo(HashSet()) { it.packageName }
+
+    Page("Not counted", onBack) {
+        Note("These apps are left out of screen time: the total on the home screen, today's view and the weekly review. Their timers still work. Tap one to count it again.")
+        SettingRow("Add an app", onClick = { adding = true })
+        if (left.isNotEmpty() || gone.isNotEmpty()) Section("Left out")
+        for (app in left) {
+            SettingRow(app.label, value = "Count again", onClick = { Graph.settings.update { it.copy(notCounted = it.notCounted - app.packageName) } })
+        }
+        for (pkg in gone) {
+            SettingRow(Graph.apps.labelForPackage(pkg), value = "Count again", onClick = { Graph.settings.update { it.copy(notCounted = it.notCounted - pkg) } })
+        }
+    }
+
+    if (adding) {
+        AppPickerDialog(
+            title = "Leave out of screen time",
+            apps = packages.filter { it.packageName !in settings.notCounted && it.packageName != Graph.app.packageName },
+            onDismiss = { adding = false },
+            onPick = { app -> Graph.settings.update { it.copy(notCounted = it.notCounted + app.packageName) } },
+        )
     }
 }

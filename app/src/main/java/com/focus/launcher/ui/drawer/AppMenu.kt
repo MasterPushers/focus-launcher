@@ -29,14 +29,18 @@ import com.focus.launcher.ui.components.Hairline
 import com.focus.launcher.ui.components.MenuRow
 import com.focus.launcher.ui.components.T
 import com.focus.launcher.ui.components.TextInputDialog
+import com.focus.launcher.ui.home.ShortcutPicker
 import com.focus.launcher.ui.theme.LocalFocusColors
 import com.focus.launcher.util.Perms
 import com.focus.launcher.util.formatDuration
 import com.focus.launcher.util.formatMinutes
 
-private enum class Sub { NONE, TIMER, RENAME, REPLACE }
+private enum class Sub { NONE, TIMER, RENAME, REPLACE, SHORTCUT }
 
-/** The long-press menu of an app, on the home screen and in the drawer alike. */
+/**
+ * The long-press menu of an app, on the home screen and in the drawer alike. Opened from a corner
+ * shortcut ([corner]: true = left, false = right), it starts with "Change shortcut".
+ */
 @Composable
 fun AppMenu(
     app: AppEntry,
@@ -44,6 +48,7 @@ fun AppMenu(
     today: DayUsage?,
     onDismiss: () -> Unit,
     onOpenSetup: () -> Unit,
+    corner: Boolean? = null,
 ) {
     val context = LocalContext.current
     var sub by remember { mutableStateOf(Sub.NONE) }
@@ -64,6 +69,9 @@ fun AppMenu(
             }.joinToString("  ·  ").ifEmpty { null }
 
             FocusDialog(onDismiss, title = app.label, subtitle = status) {
+                if (corner != null) {
+                    MenuRow("Change shortcut", detail = if (corner) "bottom left" else "bottom right") { sub = Sub.SHORTCUT }
+                }
                 if (!app.isSystem) {
                     MenuRow("Uninstall") {
                         Graph.apps.uninstall(app)
@@ -106,6 +114,8 @@ fun AppMenu(
         }
 
         Sub.TIMER -> TimerDialog(app.packageName, app.label, settings, used, onDismiss, onOpenSetup)
+
+        Sub.SHORTCUT -> ShortcutPicker(corner ?: true, installed.filter { it.key !in settings.hidden }, onDismiss)
 
         Sub.RENAME -> TextInputDialog(
             title = "Rename",

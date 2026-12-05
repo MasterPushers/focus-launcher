@@ -48,7 +48,10 @@ const val TAP_NOTHING = "tap:none"
  */
 data class Settings(
     // Appearance
+    /** The fixed theme: black (true) or white. Also what [themeFollowsSystem] falls back to on its own. */
     val dark: Boolean = true,
+    /** Black while the phone is in dark mode, white while it is not (issue 31). Off: [dark] decides. */
+    val themeFollowsSystem: Boolean = false,
     val font: FontChoice = FontChoice.SANS,
     val textScale: Float = 1f,
     val hideStatusBar: Boolean = false,
@@ -60,6 +63,11 @@ data class Settings(
     val splitSide: SplitSide = SplitSide.CALENDAR,
     val ringMode: RingMode = RingMode.BATTERY,
     val clockTap: String = TAP_ALARMS,
+    /**
+     * Today's screen time under the clock (or in the right half of the split clock). Off: no screen
+     * time on the home screen at all; the review keeps it (issue 31).
+     */
+    val showScreenTime: Boolean = true,
     val timeFormat: TimeFormat = TimeFormat.SYSTEM,
     val showDate: Boolean = true,
     val showCalendar: Boolean = false,
@@ -122,6 +130,11 @@ data class Settings(
     val weeklyEnabled: Boolean = true,
     val weekStartsMonday: Boolean = true,
     val reviewHour: Int = 20,
+    /**
+     * Packages left out of screen time: the home screen's total and the review (issue 31, issue 50).
+     * Their own timers still count their time; only the totals leave them out.
+     */
+    val notCounted: Set<String> = emptySet(),
 
     // Gestures
     val swipeDownNotifications: Boolean = true,
@@ -135,6 +148,7 @@ data class Settings(
     fun toJson(): JSONObject = JSONObject().apply {
         put("v", SCHEMA)
         put("dark", dark)
+        put("themeFollowsSystem", themeFollowsSystem)
         put("font", font.name)
         put("textScale", textScale.toDouble())
         put("hideStatusBar", hideStatusBar)
@@ -144,6 +158,7 @@ data class Settings(
         put("splitSide", splitSide.name)
         put("ringMode", ringMode.name)
         put("clockTap", clockTap)
+        put("showScreenTime", showScreenTime)
         put("timeFormat", timeFormat.name)
         put("showDate", showDate)
         put("showCalendar", showCalendar)
@@ -185,6 +200,7 @@ data class Settings(
         put("weeklyEnabled", weeklyEnabled)
         put("weekStartsMonday", weekStartsMonday)
         put("reviewHour", reviewHour)
+        put("notCounted", JSONArray(notCounted.toList()))
 
         put("swipeDownNotifications", swipeDownNotifications)
         put("swipeUpSearch", swipeUpSearch)
@@ -202,6 +218,7 @@ data class Settings(
             val d = Settings()
             return Settings(
                 dark = o.optBoolean("dark", d.dark),
+                themeFollowsSystem = o.optBoolean("themeFollowsSystem", d.themeFollowsSystem),
                 font = enumOr(o.optString("font"), d.font),
                 textScale = o.optDouble("textScale", d.textScale.toDouble()).toFloat().coerceIn(0.8f, 1.4f),
                 hideStatusBar = o.optBoolean("hideStatusBar", d.hideStatusBar),
@@ -215,6 +232,7 @@ data class Settings(
                 splitSide = enumOr(o.optString("splitSide"), d.splitSide),
                 ringMode = enumOr(o.optString("ringMode"), d.ringMode),
                 clockTap = o.optString("clockTap", d.clockTap).ifEmpty { d.clockTap },
+                showScreenTime = o.optBoolean("showScreenTime", d.showScreenTime),
                 timeFormat = enumOr(o.optString("timeFormat"), d.timeFormat),
                 showDate = o.optBoolean("showDate", d.showDate),
                 showCalendar = o.optBoolean("showCalendar", d.showCalendar),
@@ -263,6 +281,7 @@ data class Settings(
                 weeklyEnabled = o.optBoolean("weeklyEnabled", d.weeklyEnabled),
                 weekStartsMonday = o.optBoolean("weekStartsMonday", d.weekStartsMonday),
                 reviewHour = o.optInt("reviewHour", d.reviewHour).coerceIn(0, 23),
+                notCounted = o.optJSONArray("notCounted").strings().toSet(),
 
                 swipeDownNotifications = o.optBoolean("swipeDownNotifications", d.swipeDownNotifications),
                 swipeUpSearch = o.optBoolean("swipeUpSearch", d.swipeUpSearch),
@@ -296,3 +315,21 @@ data class Settings(
         }
     }
 }
+
+/**
+ * What the right half of the split clock shows: the calendar when it is on and chosen (or when
+ * screen time, the other choice, is switched off), else screen time; null when neither is on, and
+ * the split clock is then the time alone.
+ */
+fun Settings.splitShows(): SplitSide? = when {
+    showCalendar && (splitSide == SplitSide.CALENDAR || !showScreenTime) -> SplitSide.CALENDAR
+    showScreenTime -> SplitSide.SCREEN_TIME
+    else -> null
+}
+
+/** [splitSide] chosen from the home screen or settings; the section it names is switched on with it. */
+fun Settings.withSplitSide(side: SplitSide): Settings =
+    copy(splitSide = side, showCalendar = showCalendar || side == SplitSide.CALENDAR, showScreenTime = showScreenTime || side == SplitSide.SCREEN_TIME)
+
+/** Whether the black theme is the one to draw, given whether the phone is in dark mode right now. */
+fun Settings.darkFor(systemDark: Boolean): Boolean = if (themeFollowsSystem) systemDark else dark

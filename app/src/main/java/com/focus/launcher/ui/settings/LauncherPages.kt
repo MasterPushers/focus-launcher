@@ -37,6 +37,8 @@ import com.focus.launcher.data.SHORTCUT_PHONE
 import com.focus.launcher.data.Settings
 import com.focus.launcher.data.SplitSide
 import com.focus.launcher.data.TimeFormat
+import com.focus.launcher.data.splitShows
+import com.focus.launcher.data.withSplitSide
 import com.focus.launcher.ui.components.AppPickerDialog
 import com.focus.launcher.ui.components.ChoiceDialog
 import com.focus.launcher.ui.components.FocusDialog
@@ -92,8 +94,9 @@ internal fun HomePage(settings: Settings, apps: List<AppEntry>, onBack: () -> Un
         when (settings.clockStyle) {
             ClockStyle.SPLIT -> SettingRow(
                 "Next to the clock",
-                subtitle = "What the right half shows. It is not repeated further down. Long-pressing it on the home screen gets you here too.",
-                value = (if (settings.splitSide == SplitSide.CALENDAR && settings.showCalendar) SplitSide.CALENDAR else SplitSide.SCREEN_TIME).label,
+                subtitle = if (settings.splitShows() == null) "Screen time and the calendar are both off, so the time stands alone."
+                else "What the right half shows. It is not repeated further down. Long-pressing it on the home screen gets you here too.",
+                value = settings.splitShows()?.label ?: "Nothing",
                 onClick = { dialog = HomeDialog.SPLIT_SIDE },
             )
             ClockStyle.RING -> SettingRow(
@@ -115,6 +118,10 @@ internal fun HomePage(settings: Settings, apps: List<AppEntry>, onBack: () -> Un
         ToggleRow("Show the date", settings.showDate) { v -> update { it.copy(showDate = v) } }
 
         Section("Sections")
+        ToggleRow(
+            "Screen time", settings.showScreenTime,
+            subtitle = "Today's total, under the clock or next to it. Off: it stays in the review, one tap on the clock away if you like.",
+        ) { v -> update { it.copy(showScreenTime = v) } }
         ToggleRow(
             "Calendar", settings.showCalendar,
             subtitle = "Your next events, from one calendar. Emoji in titles are left out.",
@@ -183,10 +190,10 @@ internal fun HomePage(settings: Settings, apps: List<AppEntry>, onBack: () -> Un
         HomeDialog.SPLIT_SIDE -> ChoiceDialog(
             "Next to the clock",
             SplitSide.entries.map { it to it.label },
-            if (settings.splitSide == SplitSide.CALENDAR && settings.showCalendar) SplitSide.CALENDAR else SplitSide.SCREEN_TIME,
+            settings.splitShows(),
             close,
         ) { side ->
-            update { it.copy(splitSide = side, showCalendar = it.showCalendar || side == SplitSide.CALENDAR) }
+            update { it.withSplitSide(side) }
             if (side == SplitSide.CALENDAR && !CalendarRepository.hasAccess(context)) askCalendar.launch(Manifest.permission.READ_CALENDAR)
         }
         HomeDialog.RING -> ChoiceDialog("Ring shows", RingMode.entries.map { it to it.label }, settings.ringMode, close) { v -> update { it.copy(ringMode = v) } }
@@ -318,6 +325,21 @@ internal fun HiddenAppsPage(settings: Settings, apps: List<AppEntry>, onBack: ()
 
 private enum class LookDialog { NONE, THEME, FONT, SIZE, LAUNCH }
 
+/** The three ways the theme can be set; stored as [Settings.dark] plus [Settings.themeFollowsSystem]. */
+private enum class ThemeChoice(val label: String) {
+    BLACK("Black"), WHITE("White"), SYSTEM("Follow system");
+
+    companion object {
+        fun of(s: Settings) = when {
+            s.themeFollowsSystem -> SYSTEM
+            s.dark -> BLACK
+            else -> WHITE
+        }
+    }
+}
+
+private fun themeLabel(s: Settings) = ThemeChoice.of(s).label
+
 private val TEXT_SIZES = listOf(0.9f to "Small", 1f to "Default", 1.1f to "Large", 1.2f to "Larger")
 
 @Composable
@@ -327,7 +349,12 @@ internal fun AppearancePage(settings: Settings, onBack: () -> Unit) {
 
     Page("Appearance", onBack) {
         Section("Black and white")
-        SettingRow("Theme", subtitle = "Pure black saves battery on OLED screens.", value = if (settings.dark) "Black" else "White", onClick = { dialog = LookDialog.THEME })
+        SettingRow(
+            "Theme",
+            subtitle = if (settings.themeFollowsSystem) "Black while your phone is in dark mode, white otherwise." else "Pure black saves battery on OLED screens.",
+            value = themeLabel(settings),
+            onClick = { dialog = LookDialog.THEME },
+        )
         SettingRow("Typeface", value = settings.font.label, onClick = { dialog = LookDialog.FONT })
         SettingRow("Text size", value = TEXT_SIZES.firstOrNull { it.first == settings.textScale }?.second ?: "Default", onClick = { dialog = LookDialog.SIZE })
 
@@ -343,7 +370,15 @@ internal fun AppearancePage(settings: Settings, onBack: () -> Unit) {
 
     when (dialog) {
         LookDialog.NONE -> Unit
-        LookDialog.THEME -> ChoiceDialog("Theme", listOf(true to "Black", false to "White"), settings.dark, close) { v -> update { it.copy(dark = v) } }
+        LookDialog.THEME -> ChoiceDialog("Theme", ThemeChoice.entries.map { it to it.label }, ThemeChoice.of(settings), close) { v ->
+            update {
+                when (v) {
+                    ThemeChoice.SYSTEM -> it.copy(themeFollowsSystem = true)
+                    ThemeChoice.BLACK -> it.copy(themeFollowsSystem = false, dark = true)
+                    ThemeChoice.WHITE -> it.copy(themeFollowsSystem = false, dark = false)
+                }
+            }
+        }
         LookDialog.FONT -> ChoiceDialog("Typeface", FontChoice.entries.map { it to it.label }, settings.font, close) { v -> update { it.copy(font = v) } }
         LookDialog.LAUNCH -> ChoiceDialog("Opening apps", LaunchAnimation.entries.map { it to it.label }, settings.launchAnimation, close) { v -> update { it.copy(launchAnimation = v) } }
         LookDialog.SIZE -> ChoiceDialog("Text size", TEXT_SIZES, settings.textScale, close) { v -> update { it.copy(textScale = v) } }

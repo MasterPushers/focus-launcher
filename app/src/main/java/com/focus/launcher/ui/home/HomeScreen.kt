@@ -25,6 +25,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.os.Handler
 import android.os.Looper
@@ -88,6 +89,8 @@ import com.focus.launcher.data.TAP_CALENDAR
 import com.focus.launcher.data.TAP_NOTHING
 import com.focus.launcher.data.TAP_SCREEN_TIME
 import com.focus.launcher.data.TimeFormat
+import com.focus.launcher.data.splitShows
+import com.focus.launcher.data.withSplitSide
 import com.focus.launcher.service.FocusAccessibilityService
 import com.focus.launcher.ui.components.AppPickerDialog
 import com.focus.launcher.ui.components.ChoiceDialog
@@ -121,6 +124,8 @@ fun HomeScreen(
     resumeCount: Int,
     onLaunch: (AppEntry) -> Unit,
     onAppMenu: (AppEntry) -> Unit,
+    /** Long-press on a corner shortcut that opens an app: that app's menu, with "Change shortcut" on top. */
+    onCornerMenu: (app: AppEntry, left: Boolean) -> Unit,
     onOpenDrawer: (focusSearch: Boolean) -> Unit,
     onOpenSettings: (route: String?) -> Unit,
     onOpenReview: (week: LocalDate?) -> Unit,
@@ -177,9 +182,9 @@ fun HomeScreen(
     var choosingClockTap by remember { mutableStateOf(false) }
     val tip by Graph.state.tip.collectAsStateWithLifecycle()
     // A tip about something that is not on the screen teaches nothing: pass over it.
-    LaunchedEffect(tip, settings.showMusic, settings.showNote, settings.showShortcuts, settings.favorites.size) {
+    LaunchedEffect(tip, settings.showMusic, settings.showNote, settings.showShortcuts, settings.favorites.size, settings.showScreenTime) {
         val absent = (tip == Tip.SECTION_APPS && !settings.showMusic && !settings.showNote) || (tip == Tip.CORNERS && !settings.showShortcuts) ||
-            (tip == Tip.FAST_APPS && settings.favorites.size < 2)
+            (tip == Tip.FAST_APPS && settings.favorites.size < 2) || (tip == Tip.SCREEN_TIME && !settings.showScreenTime)
         if (absent) Graph.state.nextTip()
     }
     var editingNote by remember { mutableStateOf(false) }
@@ -192,9 +197,16 @@ fun HomeScreen(
 
     // Split clock: the section in its right half is not shown a second time further down. The
     // calendar can only sit there while the calendar section is on; otherwise it is screen time.
-    val split = settings.clockStyle == ClockStyle.SPLIT
-    val sideCalendar = split && settings.splitSide == SplitSide.CALENDAR && settings.showCalendar
-    val sideScreenTime = split && !sideCalendar
+    // With both off there is nothing to split from: the time stands alone, as in the plain style.
+    val side = settings.splitShows()
+    val clockStyle = if (settings.clockStyle == ClockStyle.SPLIT && side == null) ClockStyle.PLAIN else settings.clockStyle
+    val split = clockStyle == ClockStyle.SPLIT
+    val sideCalendar = split && side == SplitSide.CALENDAR
+    val sideScreenTime = split && side == SplitSide.SCREEN_TIME
+    // Screen time can be switched off for the home screen (issue 31); the review keeps it.
+    val screenTimeBelow = settings.showScreenTime && !sideScreenTime
+    // Apps the user asked not to count leave the totals; their own timers still see them.
+    val counted = remember(today, settings.notCounted) { today?.without(settings.notCounted) }
 
     val favorites = remember(settings.favorites, apps) { settings.favorites.mapNotNull { key -> apps.firstOrNull { it.key == key } } }
     // Fast apps whose allowance for today is gone are shown dimmed.
@@ -276,7 +288,7 @@ fun HomeScreen(
         fun heightOf(fit: Fit): Float {
             val splitClock = (splitTimeSp * 1.2f + 42f) * textScale + 16f
             val splitSide = if (sideCalendar) eventCount.coerceIn(1, 2) * 44f * textScale + 16f else 86f * textScale + 16f
-            val clock = when (settings.clockStyle) {
+            val clock = when (clockStyle) {
                 ClockStyle.RING -> fit.ring.value
                 ClockStyle.SPLIT -> maxOf(splitClock, splitSide)
                 ClockStyle.PLAIN -> 100f * textScale
@@ -293,7 +305,7 @@ fun HomeScreen(
             val lines = if (sectionCount > 0) (sectionCount + 1) * 1f else 0f
             val shortcuts = if (settings.showShortcuts) 28f + 20f * textScale else 20f
             val rows = rowCount * (fit.textSp * 1.2f * textScale + fit.padDp * 2)
-            val screenTime = if (sideScreenTime) 0f else 25f + 64f * textScale // gap, title, total, share of the day
+            val screenTime = if (screenTimeBelow) 25f + 64f * textScale else 0f // gap, title, total, share of the day
             return clock + screenTime + noticeLines + calendar + musicHeight + note + lines + rows + shortcuts + 6f + 36f // 36 = air
         }
 
@@ -341,25 +353,25 @@ fun HomeScreen(
                             onRequestAccess = { askCalendar.launch(Manifest.permission.READ_CALENDAR) },
                         )
                     } else {
-                        SplitScreenTime(today, usageAccess, onClick = openScreenTime, onLongPress = { choosingSplitSide = true }, highlight = tip == Tip.SCREEN_TIME)
+                        SplitScreenTime(counted, usageAccess, onClick = openScreenTime, onLongPress = { choosingSplitSide = true }, highlight = tip == Tip.SCREEN_TIME)
                     }
                 }
             } else {
                 HomeClock(
-                    settings = settings,
+                    settings = if (clockStyle == settings.clockStyle) settings else settings.copy(clockStyle = clockStyle),
                     now = now,
                     ringSize = ring,
                     onTap = clockTap,
                     onLongPress = { Graph.state.did(Tip.CLOCK); choosingClockTap = true },
-                    modifier = (if (settings.clockStyle == ClockStyle.RING) Modifier.align(Alignment.CenterHorizontally) else Modifier).tipTarget(tip == Tip.CLOCK, c.fg),
+                    modifier = (if (clockStyle == ClockStyle.RING) Modifier.align(Alignment.CenterHorizontally) else Modifier).tipTarget(tip == Tip.CLOCK, c.fg),
                 )
             }
 
-            if (!sideScreenTime) {
+            if (screenTimeBelow) {
                 VSpace(10.dp)
-                val ringed = settings.clockStyle == ClockStyle.RING
+                val ringed = clockStyle == ClockStyle.RING
                 ScreenTimeLine(
-                    today = today,
+                    today = counted,
                     hasAccess = usageAccess,
                     align = if (ringed) Alignment.CenterHorizontally else settings.homeAlign.horizontal(),
                     onClick = openScreenTime,
@@ -528,7 +540,12 @@ fun HomeScreen(
                             shortcutLabel(spec, apps),
                             Modifier
                                 .tipTarget(tip == Tip.CORNERS, c.fg)
-                                .press(onLongClick = { Graph.state.did(Tip.CORNERS); editingShortcut = left }) { launchShortcut(context, spec, apps, onLaunch) }
+                                .press(onLongClick = {
+                                    Graph.state.did(Tip.CORNERS)
+                                    // The same menu as any app's, with the change on top (issue 31). Only
+                                    // when no app stands behind the corner does the list come straight up.
+                                    shortcutApp(context, spec, apps)?.let { onCornerMenu(it, left) } ?: run { editingShortcut = left }
+                                }) { launchShortcut(context, spec, apps, onLaunch) }
                                 .padding(vertical = 14.dp, horizontal = 12.dp),
                             size = 15.sp, color = c.dim, maxLines = 1,
                         )
@@ -607,25 +624,42 @@ fun HomeScreen(
             { choosingSplitSide = false },
         ) { side ->
             // Choosing the calendar is also the moment to switch its section on and to ask for access.
-            Graph.settings.update { it.copy(splitSide = side, showCalendar = it.showCalendar || side == SplitSide.CALENDAR) }
+            Graph.settings.update { it.withSplitSide(side) }
             if (side == SplitSide.CALENDAR && !CalendarRepository.hasAccess(context)) askCalendar.launch(Manifest.permission.READ_CALENDAR)
         }
     }
 
-    editingShortcut?.let { left ->
-        val visible = remember(apps, settings.hidden) { apps.filter { it.key !in settings.hidden } }
-        AppPickerDialog(
-            title = if (left) "Left shortcut" else "Right shortcut",
-            subtitle = "Opens from the bottom corner of the home screen.",
-            apps = visible,
-            onDismiss = { editingShortcut = null },
-            leading = listOf(
-                "Phone" to { setShortcut(left, SHORTCUT_PHONE) },
-                "Camera" to { setShortcut(left, SHORTCUT_CAMERA) },
-            ),
-            onPick = { setShortcut(left, it.key) },
-        )
+    editingShortcut?.let { left -> ShortcutPicker(left, visibleApps) { editingShortcut = null } }
+}
+
+/** The list a corner shortcut is chosen from: the phone's dialer or camera, or any app. */
+@Composable
+internal fun ShortcutPicker(left: Boolean, apps: List<AppEntry>, onDismiss: () -> Unit) {
+    AppPickerDialog(
+        title = if (left) "Left shortcut" else "Right shortcut",
+        subtitle = "Opens from the bottom corner of the home screen.",
+        apps = apps,
+        onDismiss = onDismiss,
+        leading = listOf(
+            "Phone" to { setShortcut(left, SHORTCUT_PHONE) },
+            "Camera" to { setShortcut(left, SHORTCUT_CAMERA) },
+        ),
+        onPick = { setShortcut(left, it.key) },
+    )
+}
+
+/**
+ * The app a corner shortcut opens, for its menu: the chosen app, or for "Phone" and "Camera"
+ * whichever app the phone uses for them. Null when there is no single one (no default set yet).
+ */
+private fun shortcutApp(context: Context, spec: String, apps: List<AppEntry>): AppEntry? {
+    val intent = when (spec) {
+        SHORTCUT_PHONE -> Intent(Intent.ACTION_DIAL)
+        SHORTCUT_CAMERA -> Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
+        else -> return apps.firstOrNull { it.key == spec }
     }
+    val pkg = context.packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName ?: return null
+    return apps.firstOrNull { it.packageName == pkg && !it.isWorkProfile }
 }
 
 /**
