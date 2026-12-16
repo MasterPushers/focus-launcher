@@ -273,6 +273,7 @@ private fun Launcher(settings: Settings, homePresses: Flow<Unit>) {
             today = today,
             onDismiss = { menuApp = null },
             onOpenSetup = { context.startActivity(SettingsActivity.intent(context, "setup")) },
+            onLaunch = launch,
             corner = menuCorner,
         )
     }

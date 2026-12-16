@@ -5,6 +5,7 @@ import com.focus.launcher.data.AppRepository
 import com.focus.launcher.data.AppState
 import com.focus.launcher.data.LimitManager
 import com.focus.launcher.data.SettingsStore
+import com.focus.launcher.data.ShortcutRepository
 import com.focus.launcher.data.UsageRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +26,7 @@ object Graph {
     val usage: UsageRepository by lazy { UsageRepository(app) { apps } }
     val limits: LimitManager by lazy { LimitManager(app, settings, apps) }
     val state: AppState by lazy { AppState(app) }
+    val shortcuts: ShortcutRepository by lazy { ShortcutRepository(app) { apps } }
 
     fun init(application: Application) {
         app = application
