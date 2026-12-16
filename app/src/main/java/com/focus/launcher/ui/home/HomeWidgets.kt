@@ -300,6 +300,8 @@ fun SplitClockRow(
     modifier: Modifier = Modifier,
     /** Outline the clock half: a tip is pointing at it. */
     highlight: Boolean = false,
+    /** A last line of the clock half, under the battery: the next alarm (issue 22). */
+    clockExtra: (@Composable () -> Unit)? = null,
     side: @Composable () -> Unit,
 ) {
     val c = LocalFocusColors.current
@@ -349,6 +351,7 @@ fun SplitClockRow(
                 val urgent = battery.percent <= 15 && !battery.charging
                 T(batteryLine(battery, "  ·  "), size = 12.sp, color = if (urgent) c.fg else c.faint, maxLines = 1)
             }
+            clockExtra?.invoke()
         }
         Box(Modifier.weight(1f)) { side() }
     }

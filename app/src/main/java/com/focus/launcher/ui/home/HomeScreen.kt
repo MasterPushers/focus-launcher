@@ -122,6 +122,7 @@ import com.focus.launcher.ui.launchOptions
 import com.focus.launcher.ui.theme.LocalFocusColors
 import com.focus.launcher.util.Perms
 import java.time.LocalDate
+import java.time.ZoneId
 
 /**
  * Page one of the launcher. Top to bottom: the clock, today's screen time in plain words under it,
@@ -188,6 +189,10 @@ fun HomeScreen(
         }
         onDispose { if (registered) context.contentResolver.unregisterContentObserver(observer) }
     }
+
+    // The next alarm, as a line under the clock (issue 22); nothing is read or registered while it is off.
+    val nextAlarm by rememberNextAlarm(settings.showNextAlarm)
+    val locale = currentLocale()
 
     // The music section is there while there is music (and for a minute after it stopped), unless
     // it was asked to stay. Its line and its share of the height come and go with it.
@@ -328,18 +333,21 @@ fun HomeScreen(
             TimeFormat.H24 -> true
             TimeFormat.H12 -> false
         }
+        val alarm = alarmText(nextAlarm, now.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(), ZoneId.systemDefault(), use24h, locale)
         val halfWidth = (maxWidth.value - 36f) / 2f - 30f // column padding, then the half's own padding
         val amPmWidth = if (use24h) 0f else 26f * textScale
         val emsWide = if (settings.font == FontChoice.MONO) 3.1f else 2.75f
         val splitTimeSp = ((halfWidth - amPmWidth) / emsWide / textScale).coerceIn(30f, 56f)
 
         fun heightOf(fit: Fit): Float {
-            val splitClock = (splitTimeSp * 1.2f + 42f) * textScale + 16f
+            // The alarm line: 12sp inside the split clock's left half, 14sp under the other two; 4dp above and below.
+            val alarmLine = if (alarm == null) 0f else if (clockStyle == ClockStyle.SPLIT) 8f + 16f * textScale else 8f + 19f * textScale
+            val splitClock = (splitTimeSp * 1.2f + 42f) * textScale + 16f + alarmLine
             val splitSide = if (sideCalendar) eventCount.coerceIn(1, 2) * 44f * textScale + 16f else 86f * textScale + 16f
             val clock = when (clockStyle) {
-                ClockStyle.RING -> fit.ring.value
+                ClockStyle.RING -> fit.ring.value + alarmLine
                 ClockStyle.SPLIT -> maxOf(splitClock, splitSide)
-                ClockStyle.PLAIN -> 100f * textScale
+                ClockStyle.PLAIN -> 100f * textScale + alarmLine
             }
             val noticeLines = if (notices > 0) 14f + notices * (19f * textScale + 12f) else 0f
             val shownEvents = fit.maxEvents.coerceAtMost(eventCount).coerceAtLeast(1)
@@ -386,6 +394,7 @@ fun HomeScreen(
             // The calendar app of the user's choice (issues 17, 34), through the same gate as any app; else the phone's own.
             val openCalendar: () -> Unit = { apps.firstOrNull { it.key == settings.calendarApp }?.let(onLaunch) ?: openCalendarApp(context) }
             val clockTap: () -> Unit = { performClockTap(context, settings.clockTap, apps, onLaunch, openCalendar) { onOpenReview(null) } }
+            val openAlarmList: () -> Unit = { openAlarms(context) }
             val openScreenTime: () -> Unit = {
                 Graph.state.did(Tip.SCREEN_TIME)
                 if (usageAccess) onOpenReview(null) else Perms.openUsageAccess(context)
@@ -398,6 +407,8 @@ fun HomeScreen(
                     onTap = clockTap,
                     onLongPress = { Graph.state.did(Tip.CLOCK); choosingClockTap = true },
                     highlight = tip == Tip.CLOCK,
+                    // Flush with the date above it: the half is narrow, and its text ends at the line.
+                    clockExtra = if (alarm == null) null else { { AlarmLine(alarm, 12.sp, openAlarmList, sidePadding = 0.dp) } },
                 ) {
                     if (sideCalendar) {
                         SplitCalendar(
@@ -422,6 +433,8 @@ fun HomeScreen(
                     onLongPress = { Graph.state.did(Tip.CLOCK); choosingClockTap = true },
                     modifier = (if (clockStyle == ClockStyle.RING) Modifier.align(Alignment.CenterHorizontally) else Modifier).tipTarget(tip == Tip.CLOCK, c.fg),
                 )
+                // Under the ring, not in it: inside, the circle has no room left for a fourth line.
+                alarm?.let { AlarmLine(it, 14.sp, openAlarmList, if (clockStyle == ClockStyle.RING) Modifier.align(Alignment.CenterHorizontally) else Modifier) }
             }
 
             if (screenTimeBelow) {
@@ -933,9 +946,7 @@ private fun performClockTap(
     onOpenScreenTime: () -> Unit,
 ) {
     when (spec) {
-        TAP_ALARMS -> if (!Perms.start(context, Intent(AlarmClock.ACTION_SHOW_ALARMS), options = launchOptions(context))) {
-            Toast.makeText(context, "Could not open alarms", Toast.LENGTH_SHORT).show()
-        }
+        TAP_ALARMS -> openAlarms(context)
         TAP_CALENDAR -> onOpenCalendar()
         TAP_SCREEN_TIME -> onOpenScreenTime()
         TAP_BATTERY -> Perms.start(
@@ -946,6 +957,13 @@ private fun performClockTap(
         )
         TAP_NOTHING -> Unit
         else -> apps.firstOrNull { it.key == spec }?.let(onLaunch)
+    }
+}
+
+/** The clock app's list of alarms: what a tap on the clock opens by default, and a tap on the next alarm. */
+private fun openAlarms(context: Context) {
+    if (!Perms.start(context, Intent(AlarmClock.ACTION_SHOW_ALARMS), options = launchOptions(context))) {
+        Toast.makeText(context, "Could not open alarms", Toast.LENGTH_SHORT).show()
     }
 }
 

@@ -124,6 +124,10 @@ internal fun HomePage(settings: Settings, apps: List<AppEntry>, onBack: () -> Un
         SettingRow("Tap on the clock", subtitle = "Opens an app of your choice, or alarms, calendar, screen time. Long-pressing the clock gets you here too.", value = clockTapLabel(settings.clockTap, apps), onClick = { dialog = HomeDialog.TAP })
         SettingRow("Time format", value = settings.timeFormat.label, onClick = { dialog = HomeDialog.TIME_FORMAT })
         ToggleRow("Show the date", settings.showDate) { v -> update { it.copy(showDate = v) } }
+        ToggleRow(
+            "Show the next alarm", settings.showNextAlarm,
+            subtitle = "One small line under the clock with the time of your next alarm. A tap opens your alarms.",
+        ) { v -> update { it.copy(showNextAlarm = v) } }
 
         Section("Sections")
         ToggleRow(

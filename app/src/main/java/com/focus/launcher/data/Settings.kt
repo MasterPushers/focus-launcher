@@ -70,6 +70,8 @@ data class Settings(
     val showScreenTime: Boolean = true,
     val timeFormat: TimeFormat = TimeFormat.SYSTEM,
     val showDate: Boolean = true,
+    /** The next alarm as one small line under the clock (issue 22). */
+    val showNextAlarm: Boolean = false,
     val showCalendar: Boolean = false,
     /**
      * The calendars shown on the home screen: one [CalendarInfo.key] (the normal case), several
@@ -180,6 +182,7 @@ data class Settings(
         put("showScreenTime", showScreenTime)
         put("timeFormat", timeFormat.name)
         put("showDate", showDate)
+        put("showNextAlarm", showNextAlarm)
         put("showCalendar", showCalendar)
         putCalendarKeys(calendarKeys)
         put("calendarApp", calendarApp)
@@ -264,6 +267,7 @@ data class Settings(
                 showScreenTime = o.optBoolean("showScreenTime", d.showScreenTime),
                 timeFormat = enumOr(o.optString("timeFormat"), d.timeFormat),
                 showDate = o.optBoolean("showDate", d.showDate),
+                showNextAlarm = o.optBoolean("showNextAlarm", d.showNextAlarm),
                 showCalendar = o.optBoolean("showCalendar", d.showCalendar),
                 calendarKeys = calendarKeysFromJson(o),
                 calendarApp = o.optString("calendarApp", d.calendarApp),
