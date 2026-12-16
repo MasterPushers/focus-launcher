@@ -70,6 +70,12 @@ Built with Kotlin and Jetpack Compose, without the Material library, in about 6,
 - With an Android Work profile the list splits into **Personal** and **Work** tabs. Search always
   looks through both. Usage inside a Work profile is invisible to apps, so the Work tab stays
   alphabetical.
+- With Android 15's **private space** a **Private** tab joins them. Locked, it offers "Unlock"
+  (Android asks for the space's PIN); unlocked, it lists the space's apps and offers "Lock". Its
+  apps appear nowhere else: not under Personal or Work, not in the search, fast apps, recent
+  installs or the review, and their long-press menu has only Uninstall and App info. When Android
+  is set to hide the private space while it is locked, the tab hides too; typing "private" in the
+  search still finds the space.
 - Long-press an app: Uninstall · App info · Move to fast apps · Folder · App timer · Rename · Hide app.
 - **Folders**: long-press an app → Folder to put it in one, or in a new one. Folders sit above the
   apps, closed until tapped, with a line under their last app; long-press one to rename it, delete

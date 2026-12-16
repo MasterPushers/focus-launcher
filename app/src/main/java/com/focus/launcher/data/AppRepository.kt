@@ -1,12 +1,16 @@
 package com.focus.launcher.data
 
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.content.pm.LauncherApps
+import android.content.pm.LauncherUserInfo
 import android.content.pm.PackageManager
 import android.graphics.Rect
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -70,8 +74,12 @@ data class AppEntry(
     val isWorkProfile: Boolean,
     /** When the package was last updated; lets the next start skip re-reading an unchanged label. */
     val updatedAt: Long = 0L,
+    /** In Android 15's private space. Never a work app; only ever listed in [PrivateSpace.apps]. */
+    val isPrivate: Boolean = false,
 ) {
     val isRenamed: Boolean get() = label != systemLabel
+    /** In the phone's own profile: neither work nor private. */
+    val isPersonal: Boolean get() = !isWorkProfile && !isPrivate
 }
 
 class AppRepository(
@@ -105,6 +113,23 @@ class AppRepository(
     @Volatile
     private var communication: Set<String> = emptySet()
 
+    private val _privateSpace = MutableStateFlow<PrivateSpace?>(null)
+    /** Android 15's private space, or null: none, Android 14 or older, or Focus is not the default home app. */
+    val privateSpace: StateFlow<PrivateSpace?> = _privateSpace
+
+    /** The private space's user, as the last look at the profiles found it. */
+    @Volatile
+    private var privateUser: UserHandle? = null
+
+    /** How many profiles that look found: Android shows one more to a launcher that becomes the default home app. */
+    @Volatile
+    private var seenProfiles = -1
+
+    /** Locked, unlocked, created, removed: Android announces each, and the Private tab follows. */
+    private val profileReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) = refreshPrivate()
+    }
+
     private val _loaded = MutableStateFlow(false)
     /** False until the first scan finishes, so the UI can tell "loading" from "no apps". */
     val loaded: StateFlow<Boolean> = _loaded
@@ -126,13 +151,30 @@ class AppRepository(
         override fun onPackageRemoved(packageName: String?, user: UserHandle?) = refreshPackage(packageName, user)
         override fun onPackageAdded(packageName: String?, user: UserHandle?) = refreshPackage(packageName, user)
         override fun onPackageChanged(packageName: String?, user: UserHandle?) = refreshPackage(packageName, user)
-        override fun onPackagesAvailable(packageNames: Array<out String>?, user: UserHandle?, replacing: Boolean) = reload()
-        override fun onPackagesUnavailable(packageNames: Array<out String>?, user: UserHandle?, replacing: Boolean) = reload()
+        override fun onPackagesAvailable(packageNames: Array<out String>?, user: UserHandle?, replacing: Boolean) = bulkChange(user)
+        override fun onPackagesUnavailable(packageNames: Array<out String>?, user: UserHandle?, replacing: Boolean) = bulkChange(user)
     }
 
     init {
         launcherApps.registerCallback(callback, Handler(Looper.getMainLooper()))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_PROFILE_AVAILABLE)
+                addAction(Intent.ACTION_PROFILE_UNAVAILABLE)
+                addAction(Intent.ACTION_PROFILE_ADDED)
+                addAction(Intent.ACTION_PROFILE_REMOVED)
+            }
+            // Protected broadcasts: only the system can send them, so an exported receiver lets no
+            // app in, and it hears every change whoever asked for it (Settings, the automatic
+            // lock, Focus). Whatever arrives, the receiver only reads the state again from Android.
+            context.registerReceiver(profileReceiver, filter, Context.RECEIVER_EXPORTED)
+        }
         reload()
+    }
+
+    /** A whole profile came or went (a work profile switched on, the private space locked). */
+    private fun bulkChange(user: UserHandle?) {
+        scope.launch(Dispatchers.IO) { if (isPrivateUser(user)) refreshPrivate() else reload() }
     }
 
     /** Full scan. Runs at process start and for the rare bulk events (SD card, profile switched on). */
@@ -162,6 +204,8 @@ class AppRepository(
     private fun refreshPackage(packageName: String?, user: UserHandle?) {
         if (packageName == null || user == null) return reload()
         scope.launch(Dispatchers.IO) {
+            // An app installed into or removed from the private space changes that list only.
+            if (isPrivateUser(user)) return@launch refreshPrivate()
             synchronized(scanLock) {
                 val untouched = raw.value.filterNot { it.packageName == packageName && it.user == user }
                 communication = findCommunicationApps() // a newly installed browser or mail app counts at once
@@ -190,6 +234,8 @@ class AppRepository(
         try {
             val array = JSONArray()
             for (e in entries) {
+                // What is in the private space is never written down (it never gets here either).
+                if (e.isPrivate) continue
                 array.put(JSONObject().apply {
                     put("c", e.component.flattenToString())
                     put("u", if (e.isWorkProfile) userManager.getSerialNumberForUser(e.user) else 0L)
@@ -243,16 +289,129 @@ class AppRepository(
         homeCache = null
         val known = reuse.associateBy { it.key }
         val out = ArrayList<AppEntry>()
-        val profiles = try {
-            launcherApps.profiles.ifEmpty { listOf(myUser) }
-        } catch (_: Exception) {
-            listOf(myUser)
+        var privateProfile: UserHandle? = null
+        val profiles = profiles()
+        for (user in profiles) {
+            // The private space's apps never join this list: they go to the Private tab alone.
+            if (kindOf(user) == ProfileKind.PRIVATE) privateProfile = user else out += entriesFor(null, user, known)
         }
-        for (user in profiles) out += entriesFor(null, user, known)
+        seenProfiles = profiles.size
+        publishPrivate(privateProfile)
         return out
     }
 
-    private fun entriesFor(packageName: String?, user: UserHandle, reuse: Map<String, AppEntry>): List<AppEntry> {
+    private fun profiles(): List<UserHandle> = try {
+        launcherApps.profiles.ifEmpty { listOf(myUser) }
+    } catch (_: Exception) {
+        listOf(myUser)
+    }
+
+    /** One binder call. Below Android 15 there is no private space, and every other profile is work. */
+    private fun kindOf(user: UserHandle): ProfileKind = launcherApps.kindOf(user)
+
+    private fun isPrivateUser(user: UserHandle?): Boolean =
+        user != null && user != myUser && Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM &&
+            (user == privateUser || kindOf(user) == ProfileKind.PRIVATE)
+
+    /** Looks at the private space again: whether there is one, locked or not, and its apps. */
+    private fun refreshPrivate() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) return
+        scope.launch(Dispatchers.IO) {
+            synchronized(scanLock) {
+                val profiles = profiles()
+                seenProfiles = profiles.size
+                publishPrivate(profiles.firstOrNull { kindOf(it) == ProfileKind.PRIVATE })
+            }
+        }
+    }
+
+    /** Called under [scanLock], off the main thread. */
+    private fun publishPrivate(user: UserHandle?) {
+        privateUser = user
+        if (user == null) {
+            _privateSpace.value = null
+            return
+        }
+        fun locked() = try {
+            userManager.isQuietModeEnabled(user)
+        } catch (_: Exception) {
+            true // when in doubt, locked: nothing is shown
+        }
+        val wasLocked = locked()
+        var apps = if (placeOf(ProfileKind.PRIVATE, wasLocked) == AppPlace.PRIVATE_TAB) {
+            sortedForDisplay(entriesFor(null, user, emptyMap(), inPrivateSpace = true))
+        } else {
+            emptyList()
+        }
+        // Locked while its apps were being read: show none of them.
+        val isLocked = wasLocked || locked()
+        if (isLocked) apps = emptyList()
+        _privateSpace.value = PrivateSpace(user, isLocked, hiddenWhileLocked(user), apps)
+    }
+
+    /** "Hide private space when it's locked" in Android's settings. Android 16 tells launchers; 15 does not. */
+    private fun hiddenWhileLocked(user: UserHandle): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.BAKLAVA) return false
+        return try {
+            launcherApps.getLauncherUserInfo(user)?.userConfig?.getBoolean(LauncherUserInfo.PRIVATE_SPACE_ENTRYPOINT_HIDDEN, false) == true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Checks that the Private tab still tells the truth, in case an announcement was missed: that
+     * the space is still there (Android shows it only to the default home app, and Focus may just
+     * have become it, or stopped being it), whether it is locked and whether Android wants it
+     * hidden. Up to three binder calls, on Android 15 and newer only. Called when the drawer is
+     * opened, off the main thread.
+     */
+    fun checkPrivateSpace() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) return
+        val profiles = profiles()
+        val current = _privateSpace.value
+        if (current == null) {
+            if (profiles.size != seenProfiles) refreshPrivate()
+            return
+        }
+        val user = current.user
+        if (user !in profiles) return refreshPrivate()
+        val locked = try {
+            userManager.isQuietModeEnabled(user)
+        } catch (_: Exception) {
+            true
+        }
+        if (locked != current.locked || hiddenWhileLocked(user) != current.hiddenWhileLocked) refreshPrivate()
+    }
+
+    /**
+     * Asks Android to lock or unlock the private space. Unlocking shows the system's own PIN,
+     * pattern or password screen when one is needed; the Private tab follows once it is done.
+     * Android allows this to the default home app while it is in front. False if it refused.
+     */
+    fun setPrivateLocked(lock: Boolean): Boolean {
+        val user = _privateSpace.value?.user ?: return false
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) return false
+        try {
+            userManager.requestQuietModeEnabled(lock, user)
+        } catch (_: Exception) {
+            return false
+        }
+        // Gone from the screen at once, not when Android's announcement arrives.
+        if (lock) _privateSpace.value = _privateSpace.value?.copy(locked = true, apps = emptyList())
+        refreshPrivate()
+        return true
+    }
+
+    private fun sortedForDisplay(list: List<AppEntry>): List<AppEntry> {
+        val collator = Collator.getInstance().apply { strength = Collator.PRIMARY }
+        return list.sortedWith { a, b ->
+            val c = collator.compare(a.label, b.label)
+            if (c != 0) c else a.key.compareTo(b.key)
+        }
+    }
+
+    private fun entriesFor(packageName: String?, user: UserHandle, reuse: Map<String, AppEntry>, inPrivateSpace: Boolean = false): List<AppEntry> {
         val activities = try {
             launcherApps.getActivityList(packageName, user)
         } catch (_: Exception) {
@@ -284,18 +443,25 @@ class AppRepository(
                 user = user,
                 systemLabel = label,
                 label = label,
-                firstInstallTime = info.firstInstallTime,
+                // Only "Installed in the last 24 hours" uses it, and private apps are never listed there.
+                firstInstallTime = if (inPrivateSpace) 0L else info.firstInstallTime,
                 isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0,
                 category = categorize(appInfo),
-                isWorkProfile = !isMain,
+                isWorkProfile = !isMain && !inPrivateSpace,
                 updatedAt = updatedAt,
+                isPrivate = inPrivateSpace,
             )
         }
     }
 
     // ---- lookups ----------------------------------------------------------------------------
 
-    fun byKey(key: String): AppEntry? = apps.value.firstOrNull { it.key == key }
+    /**
+     * The app behind a settings key or a launch. Private apps are found too, while their space is
+     * unlocked: the wall and the visit card open the very copy that was tapped.
+     */
+    fun byKey(key: String): AppEntry? =
+        apps.value.firstOrNull { it.key == key } ?: _privateSpace.value?.apps?.firstOrNull { it.key == key }
 
     fun byPackage(pkg: String): AppEntry? =
         apps.value.firstOrNull { it.packageName == pkg && !it.isWorkProfile }
@@ -481,7 +647,7 @@ class AppRepository(
     fun uninstall(entry: AppEntry) {
         val intent = Intent(Intent.ACTION_DELETE, "package:${entry.packageName}".toUri())
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        if (entry.isWorkProfile) intent.putExtra(Intent.EXTRA_USER, entry.user)
+        if (!entry.isPersonal) intent.putExtra(Intent.EXTRA_USER, entry.user)
         try {
             context.startActivity(intent)
         } catch (_: Exception) {
