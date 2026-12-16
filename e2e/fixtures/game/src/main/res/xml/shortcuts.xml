@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- One fixed shortcut: Focus shows it at the top of Dummy Game's long-press menu (issue 14). -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="bonus"
+        android:shortcutShortLabel="@string/bonus_level">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="dev.focus.fixture.game.BonusActivity"
+            android:targetPackage="dev.focus.fixture.game" />
+    </shortcut>
+</shortcuts>
