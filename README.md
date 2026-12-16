@@ -195,13 +195,14 @@ until then the workflow skips itself.
 Library versions are deliberately one step behind the newest: Compose 1.12 / core 1.19 /
 lifecycle 2.11 require compileSdk 37 and AGP 9.1+. See `gradle/libs.versions.toml`.
 
-Debug builds additionally export `ReviewActivity` and `BlockActivity`
+Debug builds additionally export `ReviewActivity`, `BlockActivity` and `VisitActivity`
 (`app/src/debug/AndroidManifest.xml`) so they can be opened from adb:
 
 ```bash
 adb shell am start -n com.focus.launcher/.SettingsActivity --es route timers
 adb shell am start -n com.focus.launcher/.ReviewActivity
 adb shell am start -n com.focus.launcher/.BlockActivity --es package com.instagram.android --el used 1860000 --ei limit 30 --ez preview true
+adb shell am start -n com.focus.launcher/.VisitActivity --es card PAUSE --es package com.instagram.android --ez preview true   # or ENDED, LOCKED
 ```
 
 ## Website and public download

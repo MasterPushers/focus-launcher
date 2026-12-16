@@ -113,15 +113,21 @@ class VisitActivity : ComponentActivity() {
         val card = VisitCard.entries.firstOrNull { it.name == intent.getStringExtra(EXTRA_CARD) } ?: return null
         val preview = intent.getBooleanExtra(EXTRA_PREVIEW, false)
         val limits = Graph.limits
+        val settings = Graph.settings.value
         return VisitRequest(
             card = card,
             packageName = pkg,
             label = if (preview) "Example app" else Graph.apps.labelForPackage(pkg),
             appKey = intent.getStringExtra(EXTRA_APP_KEY),
             overApp = intent.getBooleanExtra(EXTRA_OVER_APP, false),
-            visitMinutes = if (preview) 0 else limits.visitMinutes(pkg),
+            // A preview opened straight on the end or the lock shows it with settings' numbers.
+            visitMinutes = if (preview) settings.visitOptions.minOrNull() ?: 0 else limits.visitMinutes(pkg),
             leftMs = intent.getLongExtra(EXTRA_LEFT, -1L),
-            lockedUntil = if (preview) 0L else limits.lockedUntil(pkg),
+            lockedUntil = if (preview) {
+                System.currentTimeMillis() + (settings.lockAfterVisitMin.takeIf { it > 0 } ?: 5) * 60_000L
+            } else {
+                limits.lockedUntil(pkg)
+            },
             preview = preview,
         )
     }
