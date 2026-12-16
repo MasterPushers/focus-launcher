@@ -49,9 +49,9 @@ class VisitRobot(private val evidence: Evidence) {
         val choice = "$minutes min"
         // The button is what gets enabled, not its text: a text node always reports itself enabled,
         // so waiting on the text would tap the button while it is still locked.
-        val button = By.clickable(true).enabled(true).hasDescendant(By.text(choice))
-        Device.waitFor(card().hasDescendant(button), "\"$choice\", unlocked once the pause is over", 30.seconds)
-            .findObject(button).click()
+        fun button() = By.clickable(true).enabled(true).hasDescendant(By.text(choice))
+        Device.waitFor(card().hasDescendant(button()), "\"$choice\", unlocked once the pause is over", 30.seconds)
+            .findObject(button()).click()
         Device.waitGone(card(), "The visit card")
     }
 
