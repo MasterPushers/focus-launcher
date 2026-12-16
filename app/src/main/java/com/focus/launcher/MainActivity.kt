@@ -261,6 +261,8 @@ private fun Launcher(settings: Settings, homePresses: Flow<Unit>) {
                     onAppMenu = { Graph.state.did(Tip.APP_MENU); menuCorner = null; menuApp = it },
                     onFolderMenu = { menuFolder = it.id },
                     hint = tip?.takeIf { it == Tip.APP_MENU }?.let { it.gesture + "  →  " + it.result },
+                    // Swipe down at the top of the list (issue 38): what Back does.
+                    onClose = { scope.launch { pager.animateScrollToPage(0) } },
                 )
             }
         }
