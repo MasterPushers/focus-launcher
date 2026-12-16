@@ -12,4 +12,14 @@
         <item name="android:colorAccent">@android:color/white</item>
         <item name="android:textCursorDrawable">@null</item>
     </style>
+
+    <!-- The visit card (VisitActivity): a see-through window, so the app or the home screen stays
+         visible behind the card's dimmed backdrop, which Compose draws and fades in. -->
+    <style name="Theme.Focus.Card">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowAnimationStyle">@android:style/Animation</item>
+    </style>
 </resources>

@@ -327,6 +327,10 @@ private fun WeekTab(settings: Settings, initialWeek: LocalDate?) {
                 size = 15.sp, lineHeight = 22.sp,
             )
         }
+        if (l.extended > 0) {
+            VSpace(6.dp)
+            T("You stayed on past a planned visit ${times(l.extended)}.", size = 15.sp, color = c.dim, lineHeight = 22.sp)
+        }
         if (s.unlocks > 0) {
             VSpace(6.dp)
             T("You unlocked your phone ${s.unlocks} times, about ${(s.unlocks.toFloat() / s.daysElapsed).roundToInt()} a day.", size = 15.sp, color = c.dim, lineHeight = 22.sp)

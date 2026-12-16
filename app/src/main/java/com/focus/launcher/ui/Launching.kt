@@ -14,8 +14,12 @@ import android.widget.Toast
 import androidx.core.net.toUri
 import com.focus.launcher.BlockActivity
 import com.focus.launcher.Graph
+import com.focus.launcher.VisitActivity
 import com.focus.launcher.data.AppEntry
+import com.focus.launcher.data.AppLimit
 import com.focus.launcher.data.LaunchAnimation
+import com.focus.launcher.data.VisitStep
+import com.focus.launcher.ui.block.VisitCard
 import com.focus.launcher.util.Perms
 import java.time.LocalDate
 import kotlinx.coroutines.CoroutineScope
@@ -47,7 +51,9 @@ fun launchOptions(context: Context): Bundle? {
 /**
  * Starts an app from the launcher, passing the daily timers on the way:
  *  - an app whose time for today is used never opens at all: the wall is shown in its place;
- *  - an app whose limit was ignored for today opens only after the user confirms, every time.
+ *  - an app whose limit was ignored for today opens only after the user confirms, every time;
+ *  - with "pause before opening" on, an app with a timer asks how long this visit is to be, and
+ *    one locked after a visit stays shut (issues 65, 67). See [openVisit].
  * This gate needs only usage access, so timers keep working from the launcher even while the
  * accessibility service is switched off.
  */
@@ -55,8 +61,17 @@ fun launchApp(context: Context, scope: CoroutineScope, entry: AppEntry) {
     val limits = Graph.limits
     val pkg = entry.packageName
     val limit = limits.limitFor(pkg)
-    if (limit == null || !Graph.usage.hasAccess()) {
+    if (limit == null) {
         start(context, entry)
+        return
+    }
+    // Locked after a visit: before the daily limit, whose wall would offer a way around the lock.
+    if (limits.visitStep(pkg) == VisitStep.LOCKED) {
+        context.startActivity(VisitActivity.intent(context, VisitCard.LOCKED, pkg, overApp = false, appKey = entry.key))
+        return
+    }
+    if (!Graph.usage.hasAccess()) {
+        openVisit(context, entry, limit, usedMs = -1L)
         return
     }
     if (limits.isBypassedToday(pkg)) {
@@ -71,6 +86,7 @@ fun launchApp(context: Context, scope: CoroutineScope, entry: AppEntry) {
         }
         return
     }
+    // Inside a "continue" window the minutes were chosen on the wall: no visit card on top.
     if (limits.hasFreePass(pkg)) {
         start(context, entry)
         return
@@ -82,7 +98,7 @@ fun launchApp(context: Context, scope: CoroutineScope, entry: AppEntry) {
     if (known != null && known.date == LocalDate.now()) {
         val worstCase = (known.perApp[pkg] ?: 0L) + Graph.usage.todayAgeMs() + 5_000
         if (worstCase < limit.millis) {
-            start(context, entry)
+            openVisit(context, entry, limit, usedMs = known.perApp[pkg] ?: 0L)
             return
         }
     }
@@ -95,9 +111,23 @@ fun launchApp(context: Context, scope: CoroutineScope, entry: AppEntry) {
                 launchOptions(context),
             )
         } else {
-            start(context, entry)
+            openVisit(context, entry, limit, used)
         }
     }
+}
+
+/**
+ * The app is within today's limit: it opens, unless "pause before opening" is on and no visit is
+ * running. Then the visit card asks first; choosing how long starts the visit and the app
+ * (`VisitActivity`). Inside a running visit the app opens at once: coming back needs no new pause.
+ */
+private fun openVisit(context: Context, entry: AppEntry, limit: AppLimit, usedMs: Long) {
+    if (Graph.limits.visitStep(entry.packageName) != VisitStep.PAUSE) {
+        start(context, entry)
+        return
+    }
+    val left = if (usedMs >= 0) (limit.millis - usedMs).coerceAtLeast(0L) else -1L
+    context.startActivity(VisitActivity.intent(context, VisitCard.PAUSE, entry.packageName, overApp = false, appKey = entry.key, leftMs = left))
 }
 
 /**

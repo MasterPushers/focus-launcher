@@ -59,6 +59,13 @@ object Given {
         Device.waitUntil("Focus's accessibility service starting", 15.seconds) { FocusAccessibilityService.isRunning }
     }
 
+    /** "Pause before opening" on, with a short pause, these visit lengths, and a lock after a visit when [lockMinutes] > 0. */
+    fun visits(pauseSeconds: Int, lengths: List<Int>, lockMinutes: Int = 0) {
+        Graph.settings.update {
+            it.copy(pauseBeforeOpening = true, pauseSeconds = pauseSeconds, visitOptions = lengths, lockAfterVisitMin = lockMinutes)
+        }
+    }
+
     /** Waits, in real time, until Android's usage log says [app] has used [limitMs] today. */
     fun timeRunsOut(app: FixtureApp, limitMs: Long) {
         Device.waitUntil("${app.label} using up its time", 3.minutes, every = 5.seconds) {

@@ -158,6 +158,8 @@ fun FocusButton(
     modifier: Modifier = Modifier,
     primary: Boolean = false,
     enabled: Boolean = true,
+    /** Narrower for a row of short choices in a card ("5 min", "15 min", "30 min"). */
+    horizontalPadding: Dp = 20.dp,
     onClick: () -> Unit,
 ) {
     val c = LocalFocusColors.current
@@ -170,10 +172,25 @@ fun FocusButton(
         modifier
             .then(if (primary && enabled) Modifier.background(c.fg) else Modifier.border(1.dp, if (enabled) c.dim else c.line))
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 14.dp),
+            .padding(horizontal = horizontalPadding, vertical = 14.dp),
         contentAlignment = Alignment.Center,
     ) {
         T(text, size = 16.sp, color = content, weight = FontWeight.Medium, maxLines = 1)
+    }
+}
+
+/**
+ * A countdown or a share as one thin line: a hairline track in the line colour, filled from the
+ * left in the text colour. [fraction] is read while drawing, so an animated value redraws the line
+ * without recomposing anything.
+ */
+@Composable
+fun ProgressLine(fraction: () -> Float, modifier: Modifier = Modifier, thickness: Dp = 2.dp) {
+    val c = LocalFocusColors.current
+    Canvas(modifier.fillMaxWidth().height(thickness)) {
+        drawRect(c.line)
+        val f = fraction().coerceIn(0f, 1f)
+        if (f > 0f) drawRect(c.fg, size = Size(size.width * f, size.height))
     }
 }
 

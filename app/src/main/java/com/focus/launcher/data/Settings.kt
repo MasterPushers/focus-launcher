@@ -127,6 +127,17 @@ data class Settings(
     val frictionSeconds: Int = 5,
     /** Heads-up this many minutes before a limit runs out. 0 = off. */
     val warnMinutes: Int = 1,
+    /**
+     * Each visit to an app with a timer starts with "are you sure?", a short wait and a choice of
+     * how long to stay (issue 65). The visit's end asks again or locks the app (issues 66, 67).
+     */
+    val pauseBeforeOpening: Boolean = false,
+    /** Length of that wait, in seconds. Its own value: the wall's [frictionSeconds] is left alone. */
+    val pauseSeconds: Int = 10,
+    /** Visit lengths offered once the wait is over, in minutes; at most four. */
+    val visitOptions: List<Int> = listOf(5, 15, 30),
+    /** When a visit runs out: 0 = ask whether to continue (issue 66), else lock the app for this many minutes (issue 67). */
+    val lockAfterVisitMin: Int = 0,
 
     // Weekly review
     val weeklyEnabled: Boolean = true,
@@ -199,6 +210,10 @@ data class Settings(
         put("askAfterBypass", askAfterBypass)
         put("frictionSeconds", frictionSeconds)
         put("warnMinutes", warnMinutes)
+        put("pauseBeforeOpening", pauseBeforeOpening)
+        put("pauseSeconds", pauseSeconds)
+        put("visitOptions", JSONArray(visitOptions))
+        put("lockAfterVisitMin", lockAfterVisitMin)
 
         put("weeklyEnabled", weeklyEnabled)
         put("weekStartsMonday", weekStartsMonday)
@@ -216,6 +231,9 @@ data class Settings(
         /** Tolerant of missing keys, so older saved settings survive app updates. */
         /** Version of the stored settings. Bump it only when an old stored value has to be reinterpreted. */
         const val SCHEMA = 2
+
+        const val MAX_PAUSE_SECONDS = 300
+        const val MAX_LOCK_MINUTES = 24 * 60
 
         fun fromJson(o: JSONObject): Settings {
             val d = Settings()
@@ -285,6 +303,10 @@ data class Settings(
                 askAfterBypass = o.optBoolean("askAfterBypass", d.askAfterBypass),
                 frictionSeconds = o.optInt("frictionSeconds", d.frictionSeconds),
                 warnMinutes = o.optInt("warnMinutes", d.warnMinutes),
+                pauseBeforeOpening = o.optBoolean("pauseBeforeOpening", d.pauseBeforeOpening),
+                pauseSeconds = o.optInt("pauseSeconds", d.pauseSeconds).coerceIn(0, MAX_PAUSE_SECONDS),
+                visitOptions = o.optJSONArray("visitOptions").ints().distinct().sorted().take(4).ifEmpty { d.visitOptions },
+                lockAfterVisitMin = o.optInt("lockAfterVisitMin", d.lockAfterVisitMin).coerceIn(0, MAX_LOCK_MINUTES),
 
                 weeklyEnabled = o.optBoolean("weeklyEnabled", d.weeklyEnabled),
                 weekStartsMonday = o.optBoolean("weekStartsMonday", d.weekStartsMonday),

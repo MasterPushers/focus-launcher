@@ -87,6 +87,11 @@ Built with Kotlin and Jetpack Compose, without the Material library, in about 6,
   (Opened from Focus, the launcher asks; opened from a notification or recents, the timer service
   does. One yes covers the visit, until you are back on a home screen or the screen turns off.)
 - Every time you go past a limit it is counted, and shown back to you.
+- Optional, off by default: **pause before opening** (Settings → App timers → Each visit). An app
+  with a timer first asks "Are you sure you want to open this app?" over a dimmed screen, waits a
+  few seconds while a thin line fills up, then asks how long you want to stay (5, 15 or 30 minutes).
+  When that time is up it asks again over the app, or sends you home and locks the app for a few
+  minutes, as you choose. A tap outside the card closes it, and the app.
 
 **Weekly review**
 - At the end of the week (Sunday 20:00 by default) a line appears on the home screen and a
@@ -193,13 +198,14 @@ until then the workflow skips itself.
 Library versions are deliberately one step behind the newest: Compose 1.12 / core 1.19 /
 lifecycle 2.11 require compileSdk 37 and AGP 9.1+. See `gradle/libs.versions.toml`.
 
-Debug builds additionally export `ReviewActivity` and `BlockActivity`
+Debug builds additionally export `ReviewActivity`, `BlockActivity` and `VisitActivity`
 (`app/src/debug/AndroidManifest.xml`) so they can be opened from adb:
 
 ```bash
 adb shell am start -n com.focus.launcher/.SettingsActivity --es route timers
 adb shell am start -n com.focus.launcher/.ReviewActivity
 adb shell am start -n com.focus.launcher/.BlockActivity --es package com.instagram.android --el used 1860000 --ei limit 30 --ez preview true
+adb shell am start -n com.focus.launcher/.VisitActivity --es card PAUSE --es package com.instagram.android --ez preview true   # or ENDED, LOCKED
 ```
 
 ## Website and public download

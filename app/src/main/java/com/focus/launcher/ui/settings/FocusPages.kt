@@ -11,6 +11,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.focus.launcher.BlockActivity
 import com.focus.launcher.Graph
 import com.focus.launcher.ReviewActivity
+import com.focus.launcher.VisitActivity
 import com.focus.launcher.data.AppCategory
 import com.focus.launcher.data.AppEntry
 import com.focus.launcher.data.LimitSource
@@ -24,6 +25,7 @@ import com.focus.launcher.ui.components.ChoiceDialog
 import com.focus.launcher.ui.components.MultiChoiceDialog
 import com.focus.launcher.ui.components.SettingRow
 import com.focus.launcher.ui.components.ToggleRow
+import com.focus.launcher.ui.block.VisitCard
 import com.focus.launcher.ui.drawer.TimerDialog
 import com.focus.launcher.ui.home.currentLocale
 import com.focus.launcher.util.formatHour
@@ -40,9 +42,11 @@ private fun updateTimers(transform: (Settings) -> Settings) {
 
 private fun dailyLabel(minutes: Int) = if (minutes > 0) "${formatMinutes(minutes)} a day" else "Off"
 
+private fun afterVisitLabel(lockMinutes: Int) = if (lockMinutes > 0) "Lock for ${formatMinutes(lockMinutes)}" else "Ask to continue"
+
 // ---- App timers ------------------------------------------------------------------------------
 
-private enum class TimerDialogKind { NONE, SOCIAL, GAMES, VIDEO, CONTINUE, PAUSE, WARN }
+private enum class TimerDialogKind { NONE, SOCIAL, GAMES, VIDEO, CONTINUE, PAUSE, WARN, VISIT_PAUSE, VISIT_LENGTHS, AFTER_VISIT }
 
 private val DEFAULT_CHOICES = listOf(0, 10, 15, 20, 30, 45, 60, 90, 120)
 
@@ -104,6 +108,34 @@ internal fun TimersPage(settings: Settings, apps: List<AppEntry>, status: SetupS
             enabled = on, onClick = { dialog = TimerDialogKind.WARN },
         )
 
+        // Issues 65-67: a pause before each visit, a length chosen for it, and what its end does.
+        Section("Each visit")
+        val pause = settings.pauseBeforeOpening
+        ToggleRow(
+            "Pause before opening", pause, enabled = on,
+            subtitle = "An app with a timer first asks “are you sure?”, waits a few seconds, then asks how long you want to stay.",
+        ) { v -> updateTimers { it.copy(pauseBeforeOpening = v) } }
+        SettingRow(
+            "Length of the pause",
+            subtitle = "A thin line fills up; the choices unlock when it is full. Its own setting: the pause on the lock screen stays as it is.",
+            value = "${settings.pauseSeconds} s",
+            enabled = on && pause, onClick = { dialog = TimerDialogKind.VISIT_PAUSE },
+        )
+        SettingRow(
+            "Visit lengths",
+            value = settings.visitOptions.sorted().joinToString(", ") + " min",
+            enabled = on && pause, onClick = { dialog = TimerDialogKind.VISIT_LENGTHS },
+        )
+        SettingRow(
+            "When a visit is over",
+            subtitle = "Ask “are you sure you want to continue?” over the app, with the same pause, or go home and lock the app for a while. Needs the Focus timer service.",
+            value = afterVisitLabel(settings.lockAfterVisitMin),
+            enabled = on && pause, onClick = { dialog = TimerDialogKind.AFTER_VISIT },
+        )
+        SettingRow("Preview the pause", onClick = {
+            context.startActivity(VisitActivity.intent(context, VisitCard.PAUSE, context.packageName, overApp = false, preview = true))
+        })
+
         Section("")
         SettingRow("Preview the lock screen", onClick = {
             context.startActivity(
@@ -134,6 +166,19 @@ internal fun TimersPage(settings: Settings, apps: List<AppEntry>, status: SetupS
             "Pause before continuing", listOf(0, 3, 5, 10, 20, 30, 60).map { it to if (it == 0) "None" else "$it seconds" },
             settings.frictionSeconds, close,
         ) { v -> updateTimers { it.copy(frictionSeconds = v) } }
+        TimerDialogKind.VISIT_PAUSE -> ChoiceDialog(
+            "Length of the pause", listOf(3, 5, 10, 15, 20, 30, 60).map { it to "$it seconds" },
+            settings.pauseSeconds, close,
+        ) { v -> updateTimers { it.copy(pauseSeconds = v) } }
+        TimerDialogKind.VISIT_LENGTHS -> MultiChoiceDialog(
+            "Visit lengths", listOf(1, 2, 5, 10, 15, 20, 30, 45, 60).map { it to "$it min" }, settings.visitOptions.toSet(), close,
+            subtitle = "Up to four are offered when an app opens, and again when a visit is over.",
+        ) { picked -> updateTimers { it.copy(visitOptions = picked.sorted().take(4).ifEmpty { listOf(15) }) } }
+        TimerDialogKind.AFTER_VISIT -> ChoiceDialog(
+            "When a visit is over", listOf(0, 5, 10, 15, 30, 60).map { it to afterVisitLabel(it) },
+            settings.lockAfterVisitMin, close,
+            subtitle = "Locked, the app cannot be opened until the time is up.",
+        ) { v -> updateTimers { it.copy(lockAfterVisitMin = v) } }
         TimerDialogKind.WARN -> ChoiceDialog(
             "Heads-up before the limit", listOf(0, 1, 2, 5, 10).map { it to if (it == 0) "Off" else "${formatMinutes(it)} before" },
             settings.warnMinutes, close,

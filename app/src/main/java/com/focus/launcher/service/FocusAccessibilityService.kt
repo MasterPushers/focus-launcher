@@ -17,8 +17,12 @@ import android.widget.Toast
 import androidx.core.content.ContextCompat
 import com.focus.launcher.BlockActivity
 import com.focus.launcher.Graph
+import com.focus.launcher.VisitActivity
 import com.focus.launcher.data.AppLimit
 import com.focus.launcher.data.CustomTabCredit
+import com.focus.launcher.data.VisitRules
+import com.focus.launcher.data.VisitStep
+import com.focus.launcher.ui.block.VisitCard
 import com.focus.launcher.util.formatMinutes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -36,6 +40,11 @@ import kotlinx.coroutines.launch
  *
  * Split-screen and pop-up windows keep two apps on screen, and only the one opened last raises a
  * window event. A limited app left beside it is watched separately ([beside], issue 60).
+ *
+ * With "pause before opening" on (issues 65-67) the same check also ends visits: an app opened
+ * from elsewhere without a visit gets the visit card over it, and when the visit runs out in front
+ * the card asks whether to continue, or the app is locked and the user sent home. The daily wall
+ * comes first wherever both apply; a lock comes before the wall.
  */
 class FocusAccessibilityService : AccessibilityService() {
 
@@ -94,9 +103,9 @@ class FocusAccessibilityService : AccessibilityService() {
         // Keyboards, dialogs, the notification shade and toasts also raise this event.
         // Only a real activity means the foreground app changed.
         if (!isActivity(pkg, cls)) return
-        // Back on a home screen: the visit the user agreed to is over. (Focus's own wall is in
-        // this package too, and is of course not a home screen.)
-        if (Graph.limits.sessionConsent != null && cls != BlockActivity::class.java.name && Graph.apps.isHomeApp(pkg)) {
+        // Back on a home screen: the visit the user agreed to is over. (Focus's own wall and visit
+        // card are in this package too, and are of course not a home screen.)
+        if (Graph.limits.sessionConsent != null && !isCard(cls) && Graph.apps.isHomeApp(pkg)) {
             Graph.limits.sessionConsent = null
         }
         // A browser's Custom Tab belongs to the app that opened it (issue 51): its time counts for
@@ -110,7 +119,7 @@ class FocusAccessibilityService : AccessibilityService() {
         sessionStart = now
         generation++
         beside.remove(front)
-        if (cls != BlockActivity::class.java.name && Graph.apps.isHomeApp(front)) {
+        if (!isCard(cls) && Graph.apps.isHomeApp(front)) {
             clearBeside() // home: nothing is left on screen beside anything
         } else if (previous != null && front != packageName && previous != packageName && !Graph.apps.isHomeApp(previous)) {
             watchBeside(previous, previousSince, now)
@@ -139,6 +148,9 @@ class FocusAccessibilityService : AccessibilityService() {
         } catch (_: Exception) {
         }
     }
+
+    /** Focus's wall and visit card: in the launcher's package, but not a home screen. */
+    private fun isCard(cls: String) = cls == BlockActivity::class.java.name || cls == VisitActivity::class.java.name
 
     private fun isActivity(pkg: String, cls: String): Boolean {
         val key = "$pkg/$cls"
@@ -229,54 +241,71 @@ class FocusAccessibilityService : AccessibilityService() {
         if (pkg == packageName) return
         val limits = Graph.limits
         val limit = limits.limitFor(pkg) ?: return
-        if (limits.isBypassedToday(pkg)) {
-            // Ignored for today, but each visit still needs a yes. Opened from Focus, the launcher
-            // has already asked; opened from a notification or recents, this is where it happens.
-            if (limits.needsConsent(pkg) && limits.sessionConsent != pkg) askConsent(pkg, limit)
-            return
-        }
-
         val now = System.currentTimeMillis()
-        val passUntil = limits.extensionUntil(pkg)
-        if (now < passUntil) {
-            // Inside a "continue for N minutes" window: look again the moment it closes.
-            main.postDelayed(check, passUntil - now + 250)
-            return
+        // Visits, when "pause before opening" is on (OPEN when it is off). A lock after a visit
+        // comes before everything, the daily limit's passes included.
+        val visit = limits.visitStep(pkg, now = now, inFrontSince = sessionStart)
+        if (visit != VisitStep.LOCKED) {
+            if (limits.isBypassedToday(pkg)) {
+                // Ignored for today, but each visit still needs a yes. Opened from Focus, the launcher
+                // has already asked; opened from a notification or recents, this is where it happens.
+                if (limits.needsConsent(pkg) && limits.sessionConsent != pkg) askConsent(pkg, limit)
+                return
+            }
+
+            val passUntil = limits.extensionUntil(pkg)
+            if (now < passUntil) {
+                // Inside a "continue for N minutes" window: look again the moment it closes.
+                main.postDelayed(check, passUntil - now + 250)
+                return
+            }
         }
 
         val gen = generation
         val since = sessionStart - 2_000
+        val visitUntil = limits.visitUntil(pkg)
         // Shared pool: the service keeps no thread of its own alive between the rare look-ups.
         Graph.scope.launch(Dispatchers.IO) {
-            val used = Graph.usage.usageTodayMs(pkg)
+            val used = if (visit == VisitStep.LOCKED) 0L else Graph.usage.usageTodayMs(pkg)
             val remaining = limit.millis - used
-            // About to block: confirm with the usage log that this app really is still in front.
-            val actuallyInFront = if (remaining <= 0) Graph.usage.lastResumedPackage(since) else null
+            // About to act on this app: confirm with the usage log that it really is still in front.
+            val acting = remaining <= 0 || visit != VisitStep.OPEN
+            val actuallyInFront = if (acting) Graph.usage.lastResumedPackage(since) else null
             main.post {
                 if (gen != generation || currentPkg != pkg) {
                     Log.i(TAG, "$pkg: result dropped, $currentPkg is in front now")
                     return@post
                 }
                 when {
-                    remaining > 0 -> scheduleFor(pkg, remaining)
                     actuallyInFront != null && actuallyInFront != pkg && actuallyInFront != packageName -> {
-                        // We missed a switch; follow the usage log instead of blocking the wrong app.
+                        // We missed a switch; follow the usage log instead of acting on the wrong app.
                         currentPkg = actuallyInFront
                         sessionStart = System.currentTimeMillis()
                         generation++
                         evaluate()
                     }
-                    else -> block(pkg, used, limit)
+                    visit == VisitStep.LOCKED -> lockOut(pkg)
+                    remaining <= 0 -> block(pkg, used, limit) // the daily wall wins over a visit
+                    visit == VisitStep.PAUSE -> showCard(VisitCard.PAUSE, pkg, remaining)
+                    visit == VisitStep.ENDED -> visitOver(pkg, remaining)
+                    else -> scheduleFor(pkg, remaining, visitUntil)
                 }
             }
         }
     }
 
-    /** Arms the timer for the moment today's allowance runs out, plus an optional heads-up before it. */
-    private fun scheduleFor(pkg: String, remaining: Long) {
+    /**
+     * Arms the timer for the moment today's allowance runs out, or the running visit does if that
+     * comes first, plus an optional heads-up before the limit.
+     */
+    private fun scheduleFor(pkg: String, remaining: Long, visitUntil: Long) {
+        val now = System.currentTimeMillis()
+        val visitLeft = if (Graph.settings.value.pauseBeforeOpening && VisitRules.running(now, visitUntil)) visitUntil - now else -1L
         // One line per visit to a limited app: `adb logcat -s FocusTimer` shows what the service decided.
-        Log.i(TAG, "$pkg: wall in ${remaining / 1000} s")
-        main.postDelayed(check, remaining.coerceAtLeast(1_500) + 300)
+        Log.i(TAG, "$pkg: wall in ${remaining / 1000} s" + if (visitLeft >= 0) ", visit ends in ${visitLeft / 1000} s" else "")
+        var delay = remaining.coerceAtLeast(1_500) + 300
+        if (visitLeft >= 0) delay = minOf(delay, visitLeft + 250)
+        main.postDelayed(check, delay)
         val warnMs = Graph.settings.value.warnMinutes * 60_000L
         if (warnMs > 0 && remaining > warnMs + 5_000) {
             val label = Graph.apps.labelForPackage(pkg)
@@ -307,6 +336,34 @@ class FocusAccessibilityService : AccessibilityService() {
         }
     }
 
+    /** The visit to [pkg] ran out with it in front: lock it, or ask whether to go on, as set. */
+    private fun visitOver(pkg: String, leftMs: Long) {
+        val lockMinutes = Graph.settings.value.lockAfterVisitMin
+        if (lockMinutes > 0) {
+            Graph.limits.lockFor(pkg, lockMinutes)
+            lockOut(pkg)
+        } else {
+            showCard(VisitCard.ENDED, pkg, leftMs)
+        }
+    }
+
+    /** [pkg] is locked after a visit: home first, then the card that says for how long. */
+    private fun lockOut(pkg: String) {
+        Log.i(TAG, "$pkg: locked, going home")
+        performGlobalAction(GLOBAL_ACTION_HOME)
+        main.postDelayed({ showCard(VisitCard.LOCKED, pkg) }, HOME_FIRST_MS)
+    }
+
+    private fun showCard(card: VisitCard, pkg: String, leftMs: Long = -1L) {
+        Log.i(TAG, "$pkg: visit card, $card")
+        val intent = VisitActivity.intent(this, card, pkg, overApp = card != VisitCard.LOCKED, leftMs = leftMs)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        try {
+            startActivity(intent)
+        } catch (_: Exception) {
+        }
+    }
+
     private fun block(pkg: String, usedMs: Long, limit: AppLimit) {
         Log.i(TAG, "$pkg: wall")
         Graph.limits.recordBlocked(pkg)
@@ -324,6 +381,9 @@ class FocusAccessibilityService : AccessibilityService() {
         /** As [com.focus.launcher.data.ForegroundTracker]'s grace: time for a pause to reach the usage log. */
         private const val BESIDE_GRACE_MS = 3_000L
 
+        /** After sending the user home from a locked app: time for the home screen to come up before the card goes over it. */
+        private const val HOME_FIRST_MS = 400L
+
         @Volatile
         private var instance: FocusAccessibilityService? = null
 
@@ -335,6 +395,27 @@ class FocusAccessibilityService : AccessibilityService() {
             service.main.post {
                 service.evaluate()
                 service.checkBeside()
+            }
+        }
+
+        /**
+         * The visit card over [pkg] was answered with a length of time and has gone. [pkg] is in
+         * front again, though maybe without a window event to say so: the card was see-through,
+         * so the app's window never went away.
+         */
+        fun backTo(pkg: String) {
+            val service = instance ?: return
+            service.main.post {
+                if (service.currentPkg != pkg) {
+                    // Something else came to the front in the meantime: that one counts.
+                    if (service.currentPkg != service.packageName) return@post
+                    val now = System.currentTimeMillis()
+                    service.currentPkg = service.tabs.resumed(pkg, null, now)
+                    service.sessionStart = now
+                    service.generation++
+                    service.beside.remove(pkg)
+                }
+                service.evaluate()
             }
         }
 

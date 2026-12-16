@@ -18,9 +18,12 @@ data class LimitStats(
     val continued: Int = 0,
     val continuedMinutes: Int = 0,
     val bypassed: Int = 0,
+    /** Visits made longer when their time was up ("pause before opening"). Not a pass over the daily limit. */
+    val extended: Int = 0,
 ) {
     operator fun plus(o: LimitStats) = LimitStats(
         blocked + o.blocked, continued + o.continued, continuedMinutes + o.continuedMinutes, bypassed + o.bypassed,
+        extended + o.extended,
     )
 }
 
@@ -87,11 +90,56 @@ class LimitManager(
     /** True when opening [pkg] should be confirmed first: its limit was ignored for today. */
     fun needsConsent(pkg: String, s: Settings = settings.value): Boolean = s.askAfterBypass && isBypassedToday(pkg)
 
-    /** Drops "continue" windows and bypasses when the user edits a limit, so the change bites at once. */
+    /** Drops "continue" windows, bypasses, visits and locks when the user edits a limit, so the change bites at once. */
     fun clearPasses(pkg: String) {
-        state.edit { remove("ext_$pkg"); remove("bypass_$pkg") }
+        state.edit {
+            remove("ext_$pkg")
+            remove("bypass_$pkg")
+            remove("visit_$pkg")
+            remove("visitmin_$pkg")
+            remove("lock_$pkg")
+        }
         if (sessionConsent == pkg) sessionConsent = null
     }
+
+    // ---- visits ("pause before opening", issues 65-67; see VisitRules) -------------------------
+
+    /** When the running visit to [pkg] ends; 0 or a past moment when none is running. */
+    fun visitUntil(pkg: String): Long = state.getLong("visit_$pkg", 0L)
+
+    /** Length in minutes of the last visit chosen for [pkg]. */
+    fun visitMinutes(pkg: String): Int = state.getInt("visitmin_$pkg", 0)
+
+    /** When the lock after a visit to [pkg] runs out; 0 or a past moment when it is not locked. */
+    fun lockedUntil(pkg: String): Long = state.getLong("lock_$pkg", 0L)
+
+    fun startVisit(pkg: String, minutes: Int, now: Long = System.currentTimeMillis()) {
+        state.edit {
+            putLong("visit_$pkg", now + minutes * 60_000L)
+            putInt("visitmin_$pkg", minutes)
+        }
+    }
+
+    /** "Continue for N minutes" when a visit is up: a new visit from now, counted for the weekly review. */
+    fun extendVisit(pkg: String, minutes: Int) {
+        startVisit(pkg, minutes)
+        record(pkg) { it.copy(extended = it.extended + 1) }
+    }
+
+    fun lockFor(pkg: String, minutes: Int, now: Long = System.currentTimeMillis()) {
+        state.edit {
+            putLong("lock_$pkg", now + minutes * 60_000L)
+            remove("visit_$pkg")
+        }
+    }
+
+    /** What a visit to [pkg] calls for now; [inFrontSince] as in [VisitRules.decide]. */
+    fun visitStep(
+        pkg: String,
+        s: Settings = settings.value,
+        now: Long = System.currentTimeMillis(),
+        inFrontSince: Long = now,
+    ): VisitStep = VisitRules.decide(now, s.pauseBeforeOpening, visitUntil(pkg), lockedUntil(pkg), inFrontSince)
 
     // ---- tally for the weekly review --------------------------------------------------------
 
@@ -109,6 +157,7 @@ class LimitManager(
             put("c", next.continued)
             put("m", next.continuedMinutes)
             put("x", next.bypassed)
+            put("e", next.extended)
         })
         log.edit { putString(day, json.toString()) }
     }
@@ -147,5 +196,5 @@ class LimitManager(
     }
 
     private fun JSONObject?.toStats(): LimitStats =
-        if (this == null) LimitStats() else LimitStats(optInt("b"), optInt("c"), optInt("m"), optInt("x"))
+        if (this == null) LimitStats() else LimitStats(optInt("b"), optInt("c"), optInt("m"), optInt("x"), optInt("e"))
 }
