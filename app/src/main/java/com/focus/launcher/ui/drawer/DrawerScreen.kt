@@ -137,6 +137,8 @@ fun DrawerScreen(
     // The letters each name can be typed by ("fe" for FairEmail), also once per list.
     val searchCapitals = remember(visible) { visible.associate { it.key to capitals(it.label) } }
     val searching = query.isNotBlank()
+    // Search alone (issue 60): with the list switched off, nothing but the search bar until something is typed.
+    val listHidden = !searching && !settings.showAppsBeforeTyping
 
     val hasWork = remember(visible) { visible.any { it.isWorkProfile } }
     var showWork by remember { mutableStateOf(false) }
@@ -158,8 +160,9 @@ fun DrawerScreen(
             keyboard?.hide()
         }
     }
-    LaunchedEffect(sort, isActive) {
-        if (isActive && sort != DrawerSort.ALPHA) stats = withContext(Dispatchers.IO) { Graph.usage.sortStats() }
+    // Search results ignore the sort, so without the list there is nothing to read this for.
+    LaunchedEffect(sort, isActive, settings.showAppsBeforeTyping) {
+        if (isActive && settings.showAppsBeforeTyping && sort != DrawerSort.ALPHA) stats = withContext(Dispatchers.IO) { Graph.usage.sortStats() }
     }
     // The gesture outlives recompositions: it reads these as they are now.
     val active by rememberUpdatedState(isActive)
@@ -185,14 +188,16 @@ fun DrawerScreen(
     val ranked = remember(visible, query, searchNames, searchCapitals) {
         if (query.isBlank()) emptyList() else rankApps(visible, query, searchNames, searchCapitals)
     }
-    val results = remember(ranked, grouping, query) { if (query.isBlank()) grouping.loose else ranked.map { it.second } }
+    val results = remember(ranked, grouping, query, listHidden) {
+        if (searching) ranked.map { it.second } else if (listHidden) emptyList() else grouping.loose
+    }
     val rankedFolders = remember(visible, folders, query) {
         if (query.isBlank() || folders.isEmpty()) emptyList()
         else rankMatches(groupIntoFolders(visible, folders) { it.key }.folders, normalize(query), { capitals(it.first.name) }) { normalize(it.first.name) }
     }
-    val shownFolders = if (searching) rankedFolders.map { it.second } else grouping.folders
-    val recent = remember(inProfile, settings.showRecentInstalls) {
-        if (!settings.showRecentInstalls) emptyList()
+    val shownFolders = if (searching) rankedFolders.map { it.second } else if (listHidden) emptyList() else grouping.folders
+    val recent = remember(inProfile, settings.showRecentInstalls, listHidden) {
+        if (!settings.showRecentInstalls || listHidden) emptyList()
         else {
             val cutoff = System.currentTimeMillis() - DAY_MS
             inProfile.filter { it.firstInstallTime >= cutoff && it.packageName != Graph.app.packageName }
@@ -301,7 +306,7 @@ fun DrawerScreen(
         }
 
         // Tabs and sort. Chips and the sort text carry their own padding, so both edges land on 30dp.
-        if (!searching) {
+        if (!searching && !listHidden) {
             Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 18.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (hasWork) {
                     TabChip("Personal", !workTab) { showWork = false }
@@ -317,7 +322,7 @@ fun DrawerScreen(
         }
 
         // Framed like the tips on the home page, so it reads as a tip and not as part of the list.
-        if (hint != null && !searching) {
+        if (hint != null && !searching && !listHidden) {
             T(hint, Modifier.padding(horizontal = 24.dp, vertical = 6.dp).border(1.dp, c.fg, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 9.dp), size = 15.sp, lineHeight = 21.sp)
         }
 
@@ -345,7 +350,7 @@ fun DrawerScreen(
                     AppRow(app, settings, today, showIndex, onLaunch, onAppMenu)
                 }
                 if (searching) folderItems(shownFolders, open, settings, today, showIndex, toggle, onLaunch, onAppMenu, onFolderMenu)
-                if (results.isEmpty() && shownFolders.isEmpty()) {
+                if (results.isEmpty() && shownFolders.isEmpty() && !listHidden) {
                     item(key = "empty") {
                         T(
                             if (!loaded) "Loading…" else if (searching) "No app matches “${query.trim()}”" else "No apps",

@@ -292,6 +292,7 @@ internal fun DrawerPage(settings: Settings, onBack: () -> Unit, go: (String) -> 
         ToggleRow("Open when one app is left", settings.autoLaunch, subtitle = "Launches the app as soon as your search matches only one.") { v -> update { it.copy(autoLaunch = v) } }
 
         Section("List")
+        ToggleRow("Show all apps before typing", settings.showAppsBeforeTyping, subtitle = "Off: only the search bar until you type.") { v -> update { it.copy(showAppsBeforeTyping = v) } }
         ToggleRow("Recently installed", settings.showRecentInstalls, subtitle = "Apps installed in the last 24 hours, at the top.") { v -> update { it.copy(showRecentInstalls = v) } }
         ToggleRow("Show timer progress", settings.showUsageInDrawer, subtitle = "“12m / 30m” next to every app that has a daily limit.") { v -> update { it.copy(showUsageInDrawer = v) } }
         ToggleRow("Swipe down to close", settings.swipeDownCloses, subtitle = "At the top of the list, swipe down to go back home.") { v -> update { it.copy(swipeDownCloses = v) } }

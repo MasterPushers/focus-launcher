@@ -104,6 +104,8 @@ data class Settings(
     val showUsageInDrawer: Boolean = true,
     /** A swipe down that starts with the app list at its top goes back home, as Back does (issue 38). */
     val swipeDownCloses: Boolean = true,
+    /** The app list shows before anything is typed. Off: the drawer is a bare search bar until then (issue 60). */
+    val showAppsBeforeTyping: Boolean = true,
     val drawerSort: DrawerSort = DrawerSort.ALPHA,
     val hidden: Set<String> = emptySet(),
     val renames: Map<String, String> = emptyMap(),
@@ -197,6 +199,7 @@ data class Settings(
         put("showRecentInstalls", showRecentInstalls)
         put("showUsageInDrawer", showUsageInDrawer)
         put("swipeDownCloses", swipeDownCloses)
+        put("showAppsBeforeTyping", showAppsBeforeTyping)
         put("drawerSort", drawerSort.name)
         put("hidden", JSONArray(hidden.toList()))
         put("renames", JSONObject(renames))
@@ -291,6 +294,7 @@ data class Settings(
                 showRecentInstalls = o.optBoolean("showRecentInstalls", d.showRecentInstalls),
                 showUsageInDrawer = o.optBoolean("showUsageInDrawer", d.showUsageInDrawer),
                 swipeDownCloses = o.optBoolean("swipeDownCloses", d.swipeDownCloses),
+                showAppsBeforeTyping = o.optBoolean("showAppsBeforeTyping", d.showAppsBeforeTyping),
                 drawerSort = enumOr(o.optString("drawerSort"), d.drawerSort),
                 hidden = o.optJSONArray("hidden").strings().toSet(),
                 renames = o.optJSONObject("renames").stringMap(),
