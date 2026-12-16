@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,8 +36,10 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.focus.launcher.data.AppEntry
 import com.focus.launcher.data.Settings
+import com.focus.launcher.data.folder
 import com.focus.launcher.service.WeeklyReview
 import com.focus.launcher.ui.drawer.AppMenu
+import com.focus.launcher.ui.drawer.FolderMenu
 import com.focus.launcher.ui.TestTags
 import com.focus.launcher.ui.drawer.DrawerScreen
 import com.focus.launcher.ui.home.HomeScreen
@@ -109,6 +112,8 @@ private fun Launcher(settings: Settings, homePresses: Flow<Unit>) {
     val drawerActive by remember { derivedStateOf { if (pagerDragged) pager.settledPage == 1 else pager.targetPage == 1 } }
     var query by remember { mutableStateOf("") }
     var menuApp by remember { mutableStateOf<AppEntry?>(null) }
+    // Id of the folder whose long-press menu is open (issue 64).
+    var menuFolder by remember { mutableStateOf<String?>(null) }
     // Set when that menu was opened from a corner shortcut: true = left, false = right.
     var menuCorner by remember { mutableStateOf<Boolean?>(null) }
     var wantsSearchFocus by remember { mutableStateOf(false) }
@@ -144,6 +149,7 @@ private fun Launcher(settings: Settings, homePresses: Flow<Unit>) {
         onStopOrDispose {
             query = ""
             menuApp = null
+            menuFolder = null
             wantsSearchFocus = false
             scope.launch { pager.scrollToPage(0) }
         }
@@ -160,6 +166,7 @@ private fun Launcher(settings: Settings, homePresses: Flow<Unit>) {
     LaunchedEffect(Unit) {
         homePresses.collect {
             menuApp = null
+            menuFolder = null
             query = ""
             if (pager.currentPage != 0) pager.animateScrollToPage(0)
         }
@@ -231,6 +238,7 @@ private fun Launcher(settings: Settings, homePresses: Flow<Unit>) {
                     onLaunch = launch,
                     onAppMenu = { Graph.state.did(Tip.APP_MENU); menuCorner = null; menuApp = it },
                     onCornerMenu = { app, left -> menuCorner = left; menuApp = app },
+                    onFolderMenu = { menuFolder = it.id },
                     onOpenDrawer = { focusSearch ->
                         wantsSearchFocus = focusSearch
                         scope.launch { pager.animateScrollToPage(1) }
@@ -251,6 +259,7 @@ private fun Launcher(settings: Settings, homePresses: Flow<Unit>) {
                     onSearchFocusHandled = { wantsSearchFocus = false },
                     onLaunch = launch,
                     onAppMenu = { Graph.state.did(Tip.APP_MENU); menuCorner = null; menuApp = it },
+                    onFolderMenu = { menuFolder = it.id },
                     hint = tip?.takeIf { it == Tip.APP_MENU }?.let { it.gesture + "  →  " + it.result },
                 )
             }
@@ -266,5 +275,8 @@ private fun Launcher(settings: Settings, homePresses: Flow<Unit>) {
             onOpenSetup = { context.startActivity(SettingsActivity.intent(context, "setup")) },
             corner = menuCorner,
         )
+    }
+    menuFolder?.let { id ->
+        settings.folder(id)?.let { folder -> key(id) { FolderMenu(folder, settings, apps, onDismiss = { menuFolder = null }) } }
     }
 }

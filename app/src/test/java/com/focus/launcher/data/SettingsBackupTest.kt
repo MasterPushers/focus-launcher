@@ -9,6 +9,7 @@ class SettingsBackupTest {
         dark = false, font = FontChoice.MONO, favorites = listOf("a/b", "c/d#10"),
         hidden = setOf("x/y"), renames = mapOf("a/b" to "Mail"), appLimits = mapOf("com.x" to 15, "com.y" to 0),
         socialDefaultMin = 45, doubleTapLock = false, note = "milk", showMusic = true,
+        folders = listOf(AppFolder("1", "Read", listOf("e/f", "g/h#10"))),
     )
 
     @Test fun `what goes out comes back`() {

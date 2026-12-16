@@ -40,7 +40,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -48,6 +50,15 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -68,11 +79,17 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import com.focus.launcher.Graph
 import com.focus.launcher.data.AppEntry
+import com.focus.launcher.data.AppFolder
+import com.focus.launcher.data.HomeAlign
+import com.focus.launcher.data.folder
+import com.focus.launcher.data.folderHomeKey
+import com.focus.launcher.data.folderIdOf
 import com.focus.launcher.data.CalEvent
 import com.focus.launcher.data.CalendarInfo
 import com.focus.launcher.data.CalendarRepository
@@ -107,7 +124,8 @@ import java.time.LocalDate
 
 /**
  * Page one of the launcher. Top to bottom: the clock, today's screen time in plain words under it,
- * the optional calendar section, up to five fast apps, and the two corner shortcuts. Text only.
+ * the optional calendar section, up to five fast apps (a pinned folder takes the place of one),
+ * and the two corner shortcuts. Text only.
  *
  * Gestures on empty space: long-press opens settings, swipe down pulls the notification shade,
  * swipe up jumps to search, double-tap locks the phone. Swiping left (handled by the pager that
@@ -126,6 +144,8 @@ fun HomeScreen(
     onAppMenu: (AppEntry) -> Unit,
     /** Long-press on a corner shortcut that opens an app: that app's menu, with "Change shortcut" on top. */
     onCornerMenu: (app: AppEntry, left: Boolean) -> Unit,
+    /** Long-press on a pinned folder (issue 64). */
+    onFolderMenu: (AppFolder) -> Unit,
     onOpenDrawer: (focusSearch: Boolean) -> Unit,
     onOpenSettings: (route: String?) -> Unit,
     onOpenReview: (week: LocalDate?) -> Unit,
@@ -211,10 +231,31 @@ fun HomeScreen(
     // Apps the user asked not to count leave the totals; their own timers still see them.
     val counted = remember(today, settings.notCounted) { today?.without(settings.notCounted) }
 
-    val favorites = remember(settings.favorites, apps) { settings.favorites.mapNotNull { key -> apps.firstOrNull { it.key == key } } }
-    // Fast apps whose allowance for today is gone are shown dimmed.
-    val spent = remember(favorites, today, settings.appLimits, settings.timersEnabled, settings.socialDefaultMin, settings.gameDefaultMin) {
-        favorites.filter { app ->
+    // The fast apps and the pinned folders, in the user's order. A folder shows the apps in it
+    // that are installed and not hidden, A–Z like the drawer; one with none of them is left out.
+    val homeItems = remember(settings.favorites, settings.folders, settings.hidden, apps) {
+        settings.favorites.mapNotNull { key ->
+            val folderId = folderIdOf(key)
+            if (folderId == null) {
+                apps.firstOrNull { it.key == key }?.let { HomeItem.App(it) }
+            } else {
+                settings.folder(folderId)?.let { folder ->
+                    val keys = folder.apps.toHashSet()
+                    apps.filter { it.key in keys && it.key !in settings.hidden }.takeIf { it.isNotEmpty() }?.let { HomeItem.Folder(folder, it) }
+                }
+            }
+        }
+    }
+    val shownApps = remember(homeItems) {
+        homeItems.flatMap { item -> if (item is HomeItem.Folder) item.apps else listOf((item as HomeItem.App).app) }
+    }
+    // At most one pinned folder is open at a time; every return to the home screen closes it.
+    var openFolder by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(resumeCount) { openFolder = null }
+    val opened = homeItems.firstOrNull { it is HomeItem.Folder && it.folder.id == openFolder } as HomeItem.Folder?
+    // Fast apps whose allowance for today is gone are shown dimmed; so are such apps in a folder.
+    val spent = remember(shownApps, today, settings.appLimits, settings.timersEnabled, settings.socialDefaultMin, settings.gameDefaultMin) {
+        shownApps.filter { app ->
             val limit = Graph.limits.limitFor(app.packageName, settings) ?: return@filter false
             (today?.perApp?.get(app.packageName) ?: 0L) >= limit.millis && !Graph.limits.hasFreePass(app.packageName)
         }.mapTo(HashSet()) { it.key }
@@ -270,7 +311,7 @@ fun HomeScreen(
         val available = (maxHeight - bars.calculateTopPadding() - bars.calculateBottomPadding()).value
         val textScale = LocalDensity.current.fontScale * settings.textScale
         val notices = (if (setupIncomplete) 1 else 0) + (if (pendingReview != null) 1 else 0) + (if (tip != null) 3 else 0) // a framed tip is about three notice lines tall
-        val rowCount = if (favorites.isEmpty() && appsFound) 0 else favorites.size.coerceAtLeast(2) // the empty-state hint is two lines tall
+        val rowCount = if (homeItems.isEmpty() && appsFound) 0 else homeItems.size.coerceAtLeast(2) // the empty-state hint is two lines tall
         val eventCount = events.size
         val preferredRing = (maxHeight * if (settings.showCalendar) 0.25f else 0.29f).coerceIn(140.dp, 236.dp)
 
@@ -319,7 +360,14 @@ fun HomeScreen(
             Fit(preferredRing * 0.88f, 22f, 6f, maxEvents = 2),
             Fit(132.dp, 22f, 4f, maxEvents = 1),
         )
-        val fit = options.firstOrNull { heightOf(it) <= available } ?: options.last()
+        // An open folder's apps, a size smaller than the fast apps, and the line that ends it. Up to
+        // three of them are made room for, giving up detail as above if need be; the rest scroll.
+        fun folderRowHeight(fit: Fit) = fit.textSp * FOLDER_TEXT * 1.2f * textScale + fit.padDp * FOLDER_TEXT * 2
+        val folderEnd = 15f
+        fun folderReserve(fit: Fit) = if (opened == null) 0f else opened.apps.size.coerceAtMost(3) * folderRowHeight(fit) + folderEnd
+        val fit = options.firstOrNull { heightOf(it) + folderReserve(it) <= available } ?: options.last()
+        // All the height the layout leaves over is the open folder's; never less than one row.
+        val folderRoom = (available - heightOf(fit)).coerceAtLeast(folderRowHeight(fit) + folderEnd)
         val ring = fit.ring.coerceAtLeast(132.dp)
         val favoriteSize = fit.textSp.sp
         val favoritePadding = fit.padDp.dp
@@ -449,8 +497,8 @@ fun HomeScreen(
 
             Spacer(Modifier.weight(if (anySection) 0.9f else 0.6f))
 
-            // Fast apps
-            if (favorites.isEmpty()) {
+            // Fast apps, and the pinned folders among them
+            if (homeItems.isEmpty()) {
                 // Until the app list has been opened once; after that an empty home screen stays empty.
                 if (!appsFound) T(
                     "Swipe left for your apps.\nLong-press one to pin it here.",
@@ -458,78 +506,134 @@ fun HomeScreen(
                     size = 15.sp, color = c.dim, align = settings.homeAlign.text(), lineHeight = 23.sp,
                 )
             } else {
-                for (app in favorites) key(app.key) {
-                    val lifted = draggingKey == app.key
-                    Row(
-                        Modifier
-                            .zIndex(if (lifted) 1f else 0f)
-                            .onPlaced { rowTops[app.key] = it.positionInParent().y }
-                            // The lifted row follows the finger however the list reflows under it.
-                            // Read while drawing: a drag recomposes nothing.
-                            .graphicsLayer {
-                                if (lifted) {
-                                    translationY = dragStartTop + dragOffset - (rowTops[app.key] ?: dragStartTop)
-                                    alpha = 0.85f
-                                }
+                // Hold a row: lift it and drag it into place, like on any home screen. Let go
+                // without moving and its menu opens instead. Apps and folders move alike.
+                fun Modifier.liftable(key: String, onMenu: () -> Unit): Modifier {
+                    val lifted = draggingKey == key
+                    return this
+                        .zIndex(if (lifted) 1f else 0f)
+                        .onPlaced { rowTops[key] = it.positionInParent().y }
+                        // The lifted row follows the finger however the list reflows under it.
+                        // Read while drawing: a drag recomposes nothing.
+                        .graphicsLayer {
+                            if (lifted) {
+                                translationY = dragStartTop + dragOffset - (rowTops[key] ?: dragStartTop)
+                                alpha = 0.85f
                             }
-                            // Hold an app: lift it and drag it into place, like on any home screen.
-                            // Let go without moving and the app's menu opens instead.
-                            .pointerInput(app.key) {
-                                awaitEachGesture {
-                                    val down = awaitFirstDown(requireUnconsumed = false)
-                                    val held = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    dragStartTop = rowTops[app.key] ?: 0f
-                                    dragOffset = 0f
-                                    draggingKey = app.key
-                                    homeDragging.value = true
-                                    var moved = 0f
-                                    try {
-                                        while (true) {
-                                            val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == held.id } ?: break
-                                            val released = !change.pressed
-                                            dragOffset += change.positionChange().y
-                                            moved = maxOf(moved, kotlin.math.abs(dragOffset))
-                                            change.consume()
-                                            if (released) break
-                                            // Changes places with the neighbour whose middle the lifted row's middle has passed.
-                                            val order = Graph.settings.value.favorites
-                                            val at = order.indexOf(app.key)
-                                            val rowH = size.height.toFloat()
-                                            val middle = dragStartTop + dragOffset + rowH / 2
-                                            val above = order.getOrNull(at - 1)?.let { rowTops[it] }
-                                            val below = order.getOrNull(at + 1)?.let { rowTops[it] }
-                                            val to = when {
-                                                above != null && middle < above + rowH / 2 -> at - 1
-                                                below != null && middle > below + rowH / 2 -> at + 1
-                                                else -> at
-                                            }
-                                            if (to != at) {
-                                                Graph.settings.update { it.copy(favorites = it.favorites.toMutableList().apply { add(to, removeAt(at)) }) }
-                                                Graph.state.did(Tip.FAST_APPS)
-                                            }
+                        }
+                        .pointerInput(key) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                val held = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                dragStartTop = rowTops[key] ?: 0f
+                                dragOffset = 0f
+                                draggingKey = key
+                                homeDragging.value = true
+                                var moved = 0f
+                                try {
+                                    while (true) {
+                                        val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == held.id } ?: break
+                                        val released = !change.pressed
+                                        dragOffset += change.positionChange().y
+                                        moved = maxOf(moved, kotlin.math.abs(dragOffset))
+                                        change.consume()
+                                        if (released) break
+                                        // A folder's apps would stand in the way: rows move past closed folders only.
+                                        if (moved >= viewConfiguration.touchSlop) openFolder = null
+                                        // Changes places with the neighbour whose middle the lifted row's middle has passed.
+                                        val order = Graph.settings.value.favorites
+                                        val at = order.indexOf(key)
+                                        val rowH = size.height.toFloat()
+                                        val middle = dragStartTop + dragOffset + rowH / 2
+                                        val above = order.getOrNull(at - 1)?.let { rowTops[it] }
+                                        val below = order.getOrNull(at + 1)?.let { rowTops[it] }
+                                        val to = when {
+                                            above != null && middle < above + rowH / 2 -> at - 1
+                                            below != null && middle > below + rowH / 2 -> at + 1
+                                            else -> at
                                         }
-                                    } finally {
-                                        draggingKey = null
-                                        homeDragging.value = false
+                                        if (to != at) {
+                                            Graph.settings.update { it.copy(favorites = it.favorites.toMutableList().apply { add(to, removeAt(at)) }) }
+                                            Graph.state.did(Tip.FAST_APPS)
+                                        }
                                     }
-                                    if (moved < viewConfiguration.touchSlop) onAppMenu(app)
+                                } finally {
+                                    draggingKey = null
+                                    homeDragging.value = false
+                                }
+                                if (moved < viewConfiguration.touchSlop) onMenu()
+                            }
+                        }
+                }
+
+                for (item in homeItems) key(item.key) {
+                    when (item) {
+                        is HomeItem.App -> {
+                            val app = item.app
+                            Row(
+                                Modifier
+                                    .liftable(item.key) { onAppMenu(app) }
+                                    .press { onLaunch(app) }
+                                    .padding(vertical = favoritePadding, horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                FastAppName(app, favoriteSize, spent = app.key in spent)
+                            }
+                        }
+                        is HomeItem.Folder -> {
+                            val folder = item.folder
+                            val isOpen = openFolder == folder.id
+                            val turn by animateFloatAsState(if (isOpen) 90f else 0f, tween(180), label = "folder")
+                            // The folder's name where an app's would be, and a quiet "›" that turns down while it is open.
+                            Row(
+                                Modifier
+                                    .liftable(item.key) { onFolderMenu(folder) }
+                                    .press { openFolder = if (isOpen) null else folder.id }
+                                    .semantics { stateDescription = if (isOpen) "Open" else "Closed" }
+                                    .padding(vertical = favoritePadding, horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                T(
+                                    folder.name,
+                                    Modifier.weight(1f, fill = false).then(if (hasColourGlyphs(folder.name)) Modifier.monochrome() else Modifier),
+                                    size = favoriteSize,
+                                    weight = FontWeight.Normal,
+                                    maxLines = 1,
+                                )
+                                T("›", Modifier.padding(start = 10.dp).graphicsLayer { rotationZ = turn }, size = favoriteSize, color = c.dim, maxLines = 1)
+                            }
+                            if (isOpen) {
+                                // Its apps, a step in and a size smaller, then a short line that closes the folder.
+                                // They open through the same gate as the fast apps. Taller than the room left: it scrolls.
+                                val indentStart = if (settings.homeAlign == HomeAlign.LEFT) 20.dp else 0.dp
+                                val indentEnd = if (settings.homeAlign == HomeAlign.RIGHT) 20.dp else 0.dp
+                                val size = (fit.textSp * FOLDER_TEXT).sp
+                                val pad = (fit.padDp * FOLDER_TEXT).dp
+                                Column(
+                                    Modifier.fillMaxWidth().heightIn(max = folderRoom.dp).verticalScroll(rememberScrollState()),
+                                    horizontalAlignment = settings.homeAlign.horizontal(),
+                                ) {
+                                    for (app in item.apps) key(app.key) {
+                                        Row(
+                                            Modifier
+                                                .press(onLongClick = { onAppMenu(app) }) { onLaunch(app) }
+                                                .padding(start = 12.dp + indentStart, end = 12.dp + indentEnd, top = pad, bottom = pad),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            FastAppName(app, size, spent = app.key in spent)
+                                        }
+                                    }
+                                    Box(
+                                        Modifier
+                                            .padding(start = 12.dp + indentStart, end = 12.dp + indentEnd, top = 6.dp, bottom = 8.dp)
+                                            .width(48.dp)
+                                            .height(1.dp)
+                                            .background(c.faint),
+                                    )
                                 }
                             }
-                            .press { onLaunch(app) }
-                            .padding(vertical = favoritePadding, horizontal = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        T(
-                            app.label,
-                            Modifier.weight(1f, fill = false).then(if (hasColourGlyphs(app.label)) Modifier.monochrome() else Modifier),
-                            size = favoriteSize,
-                            color = if (app.key in spent) c.faint else c.fg,
-                            weight = FontWeight.Normal,
-                            maxLines = 1,
-                        )
-                        // Same marker as in the drawer, sized with the name next to it.
-                        if (app.isWorkProfile) WorkBadge(Modifier.padding(start = 10.dp), side = (favoriteSize.value * 0.62f).dp)
+                        }
                     }
                 }
             }
@@ -638,6 +742,38 @@ fun HomeScreen(
     }
 
     editingShortcut?.let { left -> ShortcutPicker(left, visibleApps) { editingShortcut = null } }
+}
+
+/** Apps in an open folder on the home screen are this much the size of the fast apps. */
+private const val FOLDER_TEXT = 0.8f
+
+/** What the home screen lists among the fast apps: an app, or a pinned folder with the apps it shows. */
+private sealed interface HomeItem {
+    val key: String
+
+    class App(val app: AppEntry) : HomeItem {
+        override val key: String get() = app.key
+    }
+
+    class Folder(val folder: AppFolder, val apps: List<AppEntry>) : HomeItem {
+        override val key: String get() = folderHomeKey(folder.id)
+    }
+}
+
+/** A fast app's name, dimmed when its time for today is used up, with the work marker after it. */
+@Composable
+private fun RowScope.FastAppName(app: AppEntry, size: TextUnit, spent: Boolean) {
+    val c = LocalFocusColors.current
+    T(
+        app.label,
+        Modifier.weight(1f, fill = false).then(if (hasColourGlyphs(app.label)) Modifier.monochrome() else Modifier),
+        size = size,
+        color = if (spent) c.faint else c.fg,
+        weight = FontWeight.Normal,
+        maxLines = 1,
+    )
+    // Same marker as in the drawer, sized with the name next to it.
+    if (app.isWorkProfile) WorkBadge(Modifier.padding(start = 10.dp), side = (size.value * 0.62f).dp)
 }
 
 /** The list a corner shortcut is chosen from: the phone's dialer or camera, or any app. */

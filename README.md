@@ -70,7 +70,10 @@ Built with Kotlin and Jetpack Compose, without the Material library, in about 6,
 - With an Android Work profile the list splits into **Personal** and **Work** tabs. Search always
   looks through both. Usage inside a Work profile is invisible to apps, so the Work tab stays
   alphabetical.
-- Long-press an app: Uninstall · App info · Move to fast apps · App timer · Rename · Hide app.
+- Long-press an app: Uninstall · App info · Move to fast apps · Folder · App timer · Rename · Hide app.
+- **Folders**: long-press an app → Folder to put it in one, or in a new one. Folders sit above the
+  apps, closed until tapped, with a line under their last app; long-press one to rename it, delete
+  it (its apps go back to the list) or add it to the home screen, where it takes a fast app's place.
 
 **App timers**
 - Social media and games get a daily allowance automatically (30 min by default, configurable, or

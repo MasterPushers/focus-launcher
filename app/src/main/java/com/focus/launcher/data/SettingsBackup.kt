@@ -4,9 +4,9 @@ import org.json.JSONObject
 
 /**
  * One file holds every preference: layout, sections, gestures, fast apps, hidden apps, renames,
- * timers, theme. It is the very JSON the launcher already keeps, under a small envelope that names
- * the app and the schema, so a file can be told from any other JSON and an old file still reads
- * through [Settings.fromJson]'s tolerance for missing keys.
+ * folders, timers, theme. It is the very JSON the launcher already keeps, under a small envelope
+ * that names the app and the schema, so a file can be told from any other JSON and an old file
+ * still reads through [Settings.fromJson]'s tolerance for missing keys.
  *
  * Screen-time history and the limit tallies are not settings and are left out on purpose.
  */
