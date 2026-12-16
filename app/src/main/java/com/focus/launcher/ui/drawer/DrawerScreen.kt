@@ -126,6 +126,8 @@ fun DrawerScreen(
     val visible = remember(apps, settings.hidden) { apps.filter { it.key !in settings.hidden } }
     // Stripping accents is the expensive part of search; do it once per list, not per keystroke.
     val searchNames = remember(visible) { visible.associate { it.key to normalize(it.label) } }
+    // The letters each name can be typed by ("fe" for FairEmail), also once per list.
+    val searchCapitals = remember(visible) { visible.associate { it.key to capitals(it.label) } }
     val searching = query.isNotBlank()
 
     val hasWork = remember(visible) { visible.any { it.isWorkProfile } }
@@ -169,13 +171,13 @@ fun DrawerScreen(
     val toggle: (String) -> Unit = { id -> open = if (id in open) open - id else open + id }
     // Search ignores tab and sort: it looks through both profiles and ranks by match. Apps in
     // folders match like any other app; a folder whose name matches is listed after them.
-    val ranked = remember(visible, query, searchNames) {
-        if (query.isBlank()) emptyList() else rankApps(visible, query, searchNames)
+    val ranked = remember(visible, query, searchNames, searchCapitals) {
+        if (query.isBlank()) emptyList() else rankApps(visible, query, searchNames, searchCapitals)
     }
     val results = remember(ranked, grouping, query) { if (query.isBlank()) grouping.loose else ranked.map { it.second } }
     val rankedFolders = remember(visible, folders, query) {
         if (query.isBlank() || folders.isEmpty()) emptyList()
-        else rankMatches(groupIntoFolders(visible, folders) { it.key }.folders, normalize(query)) { normalize(it.first.name) }
+        else rankMatches(groupIntoFolders(visible, folders) { it.key }.folders, normalize(query), { capitals(it.first.name) }) { normalize(it.first.name) }
     }
     val shownFolders = if (searching) rankedFolders.map { it.second } else grouping.folders
     val recent = remember(inProfile, settings.showRecentInstalls) {
@@ -527,7 +529,7 @@ private val UNDECOMPOSED = mapOf(
     'ß' to "ss", 'æ' to "ae", 'œ' to "oe", 'þ' to "th",
 )
 
-private fun normalize(text: String): String {
+internal fun normalize(text: String): String {
     val plain = MARKS.replace(Normalizer.normalize(text, Normalizer.Form.NFD), "").lowercase().trim()
     if (plain.none { it in UNDECOMPOSED }) return plain
     return buildString(plain.length) { plain.forEach { c -> append(UNDECOMPOSED[c] ?: c) } }
@@ -535,15 +537,23 @@ private fun normalize(text: String): String {
 
 /**
  * Filters [apps] by [query]. Best matches first: name starts with the query, then a word in the
- * name starts with it, then it appears anywhere, then initials ("gm" finds Google Maps), and
- * finally a loose in-order match for typos of three letters or more.
+ * name starts with it, then it appears anywhere, then initials or capitals ("gm" finds Google Maps,
+ * "fe" FairEmail; see [capitals]), and finally a loose in-order match for typos of three letters or more.
  */
 fun searchApps(apps: List<AppEntry>, query: String, names: Map<String, String> = emptyMap()): List<AppEntry> =
     if (normalize(query).isEmpty()) apps else rankApps(apps, query, names).map { it.second }
 
-/** [searchApps] with each app's rank ([RANK_START] … [RANK_LOOSE]), best first. */
-fun rankApps(apps: List<AppEntry>, query: String, names: Map<String, String> = emptyMap()): List<Pair<Int, AppEntry>> =
-    rankMatches(apps, normalize(query)) { app -> names[app.key] ?: normalize(app.label) }
+/**
+ * [searchApps] with each app's rank ([RANK_START] … [RANK_LOOSE]), best first. [names] and [caps]
+ * hold each app's [normalize]d name and its [capitals] by [AppEntry.key], worked out once per list.
+ */
+fun rankApps(
+    apps: List<AppEntry>,
+    query: String,
+    names: Map<String, String> = emptyMap(),
+    caps: Map<String, String> = emptyMap(),
+): List<Pair<Int, AppEntry>> =
+    rankMatches(apps, normalize(query), { app -> caps[app.key] ?: capitals(app.label) }) { app -> names[app.key] ?: normalize(app.label) }
 
 const val RANK_START = 0
 const val RANK_WORD = 1
@@ -551,18 +561,23 @@ const val RANK_INSIDE = 2
 const val RANK_INITIALS = 3
 const val RANK_LOOSE = 4
 
-/** The ranking itself, on names already normalized; [q] too. Kept free of Android types so it can be unit tested. */
-internal fun <T> rankMatches(items: List<T>, q: String, nameOf: (T) -> String): List<Pair<Int, T>> {
+/**
+ * The ranking itself, on names already normalized; [q] too. Kept free of Android types so it can be
+ * unit tested. [capitalsOf] gives an item's [capitals]; without it only word initials count.
+ * A match by capitals ranks as initials, below every match by name, so it never hides one (issue 53).
+ */
+internal fun <T> rankMatches(items: List<T>, q: String, capitalsOf: ((T) -> String)? = null, nameOf: (T) -> String): List<Pair<Int, T>> {
     if (q.isEmpty()) return emptyList()
     val ranked = ArrayList<Pair<Int, T>>()
     for (item in items) {
         val name = nameOf(item)
-        val words = name.split(' ', '-', '_', '.', ':').filter { it.isNotEmpty() }
+        val words = name.split(*WORD_BREAKS).filter { it.isNotEmpty() }
         val rank = when {
             name.startsWith(q) -> RANK_START
             words.any { it.startsWith(q) } -> RANK_WORD
             name.contains(q) -> RANK_INSIDE
             words.size > 1 && words.map { it[0] }.joinToString("").startsWith(q) -> RANK_INITIALS
+            capitalsOf != null && matchesCapitals(q, capitalsOf(item)) -> RANK_INITIALS
             q.length >= 3 && isSubsequence(q, name) -> RANK_LOOSE
             else -> continue
         }
@@ -581,6 +596,46 @@ internal fun <T> soleMatch(ranked: List<Pair<Int, T>>): T? {
     val byName = ranked.filter { it.first <= RANK_INSIDE }
     return byName.ifEmpty { ranked }.singleOrNull()?.second
 }
+
+/** What separates the words of a name, for ranking and for [capitals]. */
+private val WORD_BREAKS = charArrayOf(' ', '-', '_', '.', ':')
+
+/**
+ * The letters a name can be typed by (issue 18): the first letter or digit of every word, and every
+ * capital that follows a small letter. "FairEmail" → "fe", "Battery Monitor" → "bm",
+ * "Tiny Tiny RSS" → "ttr", "WhatsApp" → "wa", "K-9 Mail" → "k9m". Read from the name as shown,
+ * since normalizing lowercases it; accents are dropped and the result is [normalize]d like the names.
+ */
+internal fun capitals(label: String): String {
+    val out = StringBuilder()
+    var wordStart = true
+    var afterSmall = false
+    for (ch in Normalizer.normalize(label, Normalizer.Form.NFD)) {
+        when {
+            ch.category == CharCategory.NON_SPACING_MARK -> continue // an accent: "É" counts as "E"
+            ch.isWhitespace() || ch in WORD_BREAKS -> { wordStart = true; afterSmall = false }
+            wordStart -> if (ch.isLetterOrDigit()) {
+                out.append(ch)
+                wordStart = false
+                afterSmall = ch.isLowerCase()
+            }
+            else -> {
+                if (ch.isUpperCase() && afterSmall) out.append(ch)
+                afterSmall = ch.isLowerCase()
+            }
+        }
+    }
+    return normalize(out.toString())
+}
+
+/**
+ * Whether [q] (two letters or more) picks out [caps] in order, starting with the first one:
+ * "tr" finds Tiny Tiny RSS ("ttr"), "gm" finds Google Play Music ("gpm"). The first letter has to
+ * be the name's first: "pm" would also find Google Play Music, but letting every capital start a
+ * match makes two-letter searches list half the phone.
+ */
+internal fun matchesCapitals(q: String, caps: String): Boolean =
+    q.length >= 2 && caps.isNotEmpty() && q[0] == caps[0] && isSubsequence(q, caps)
 
 private fun isSubsequence(needle: String, haystack: String): Boolean {
     var i = 0
