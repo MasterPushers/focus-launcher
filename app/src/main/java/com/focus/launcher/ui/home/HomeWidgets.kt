@@ -300,6 +300,8 @@ fun SplitClockRow(
     modifier: Modifier = Modifier,
     /** Outline the clock half: a tip is pointing at it. */
     highlight: Boolean = false,
+    /** A last line of the clock half, under the battery: the next alarm (issue 22). */
+    clockExtra: (@Composable () -> Unit)? = null,
     side: @Composable () -> Unit,
 ) {
     val c = LocalFocusColors.current
@@ -349,6 +351,7 @@ fun SplitClockRow(
                 val urgent = battery.percent <= 15 && !battery.charging
                 T(batteryLine(battery, "  ·  "), size = 12.sp, color = if (urgent) c.fg else c.faint, maxLines = 1)
             }
+            clockExtra?.invoke()
         }
         Box(Modifier.weight(1f)) { side() }
     }
@@ -758,22 +761,27 @@ internal fun MusicSection(state: MusicState, onOpenDefault: () -> Unit, onChoose
  * "Tap to write a note" shows only until a note has been saved once ([hint], issue 19).
  * The notes app, if one was chosen, is the word at the right of the title ([appLabel], [onOpenApp]):
  * what it holds lives on its own servers, so Focus cannot show it, only open it. A long-press
- * anywhere offers the settings of the section.
+ * anywhere offers the settings of the section. Lines that start with "[ ] " or "[x] " are a
+ * checklist: a tap on one ticks it ([onToggle], with the line's index; see [NoteChecklistLines]).
  */
 @Composable
-fun NoteSection(note: String, hint: Boolean, appLabel: String?, maxLines: Int, onEdit: () -> Unit, onOpenApp: () -> Unit, onLongClick: () -> Unit, modifier: Modifier = Modifier) {
+fun NoteSection(note: String, hint: Boolean, appLabel: String?, maxLines: Int, onEdit: () -> Unit, onOpenApp: () -> Unit, onLongClick: () -> Unit, onToggle: (Int) -> Unit, modifier: Modifier = Modifier) {
     val c = LocalFocusColors.current
-    Column(modifier.fillMaxWidth().press(onLongClick = onLongClick, onClick = onEdit).padding(horizontal = 12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+    val checklist = remember(note) { checklistOf(note) }
+    // The side padding is on each child, not on the column: a checklist row's press glow spans the
+    // section's full width, as the section's own does.
+    Column(modifier.fillMaxWidth().press(onLongClick = onLongClick, onClick = onEdit)) {
+        Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Label("Note", Modifier.weight(1f).padding(vertical = 10.dp), color = c.fg)
             if (appLabel != null) {
                 T("$appLabel  →", Modifier.press(onLongClick = onLongClick, onClick = onOpenApp).padding(start = 14.dp, top = 10.dp, bottom = 10.dp), size = 13.sp, color = c.dim, maxLines = 1)
             }
         }
-        if (note.isBlank()) {
-            if (hint) T("Tap to write a note", size = 14.sp, color = c.dim, maxLines = 1)
+        when {
+            note.isBlank() -> if (hint) T("Tap to write a note", Modifier.padding(horizontal = 12.dp), size = 14.sp, color = c.dim, maxLines = 1)
+            checklist != null -> NoteChecklistLines(checklist, maxLines, onToggle, onLongClick)
+            else -> T(note, Modifier.padding(horizontal = 12.dp).then(if (hasColourGlyphs(note)) Modifier.monochrome() else Modifier), size = 14.sp, color = c.dim, maxLines = maxLines, lineHeight = 20.sp)
         }
-        else T(note, if (hasColourGlyphs(note)) Modifier.monochrome() else Modifier, size = 14.sp, color = c.dim, maxLines = maxLines, lineHeight = 20.sp)
         VSpace(8.dp)
     }
 }
@@ -854,8 +862,9 @@ private fun openPlayer(context: Context, controller: MediaController) {
 }
 
 /**
- * A short agenda from one calendar: the next few events, as text. The Mon-Sun strip with today
+ * A short agenda from one calendar (or a few, issue 47): the next few events, as text. The Mon-Sun strip with today
  * marked is optional and off by default, since the clock above already carries the date.
+ * A tap opens the calendar app, a long-press chooses which one (issues 17, 34).
  */
 @Composable
 fun CalendarWidget(
@@ -865,6 +874,7 @@ fun CalendarWidget(
     hasAccess: Boolean,
     use24h: Boolean,
     onClick: () -> Unit,
+    onLongPress: () -> Unit,
     onRequestAccess: () -> Unit,
     modifier: Modifier = Modifier,
     maxEvents: Int = 3,
@@ -872,7 +882,7 @@ fun CalendarWidget(
     showWeekStrip: Boolean = false,
 ) {
     val c = LocalFocusColors.current
-    Column(modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 6.dp)) {
+    Column(modifier.fillMaxWidth().press(onLongClick = onLongPress, onClick = onClick).padding(horizontal = 12.dp, vertical = 6.dp)) {
         Row(verticalAlignment = Alignment.Bottom) {
             Label("Calendar", Modifier.weight(1f), color = c.fg)
             if (calendarName != null && hasAccess) T(calendarName, size = 12.sp, color = c.faint, maxLines = 1)
