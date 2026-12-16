@@ -215,6 +215,12 @@ fun DrawerScreen(
     }
     // stats is a key too: when it arrives the list reorders, and a keyed list would follow the old top row.
     LaunchedEffect(query, workTab, sort, stats) { listState.scrollToItem(0) }
+    // A new folder's row goes in above the row at the top, and the list would keep that row at the
+    // top, leaving the new folder just out of sight. At the top of the list, show it.
+    val folderCount = grouping.folders.size
+    LaunchedEffect(folderCount) {
+        if (listState.firstVisibleItemIndex <= folderCount && listState.firstVisibleItemScrollOffset == 0) listState.scrollToItem(0)
+    }
     // Optional: open the app as soon as the search narrows down to exactly one (by name; see soleMatch).
     // A folder whose name holds the words may be what is wanted: then nothing opens by itself.
     LaunchedEffect(ranked, rankedFolders, query) {
