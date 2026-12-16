@@ -300,6 +300,8 @@ fun SplitClockRow(
     modifier: Modifier = Modifier,
     /** Outline the clock half: a tip is pointing at it. */
     highlight: Boolean = false,
+    /** A last line of the clock half, under the battery: the next alarm (issue 22). */
+    clockExtra: (@Composable () -> Unit)? = null,
     side: @Composable () -> Unit,
 ) {
     val c = LocalFocusColors.current
@@ -349,6 +351,7 @@ fun SplitClockRow(
                 val urgent = battery.percent <= 15 && !battery.charging
                 T(batteryLine(battery, "  ·  "), size = 12.sp, color = if (urgent) c.fg else c.faint, maxLines = 1)
             }
+            clockExtra?.invoke()
         }
         Box(Modifier.weight(1f)) { side() }
     }
@@ -859,8 +862,9 @@ private fun openPlayer(context: Context, controller: MediaController) {
 }
 
 /**
- * A short agenda from one calendar: the next few events, as text. The Mon-Sun strip with today
+ * A short agenda from one calendar (or a few, issue 47): the next few events, as text. The Mon-Sun strip with today
  * marked is optional and off by default, since the clock above already carries the date.
+ * A tap opens the calendar app, a long-press chooses which one (issues 17, 34).
  */
 @Composable
 fun CalendarWidget(
@@ -870,6 +874,7 @@ fun CalendarWidget(
     hasAccess: Boolean,
     use24h: Boolean,
     onClick: () -> Unit,
+    onLongPress: () -> Unit,
     onRequestAccess: () -> Unit,
     modifier: Modifier = Modifier,
     maxEvents: Int = 3,
@@ -877,7 +882,7 @@ fun CalendarWidget(
     showWeekStrip: Boolean = false,
 ) {
     val c = LocalFocusColors.current
-    Column(modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 6.dp)) {
+    Column(modifier.fillMaxWidth().press(onLongClick = onLongPress, onClick = onClick).padding(horizontal = 12.dp, vertical = 6.dp)) {
         Row(verticalAlignment = Alignment.Bottom) {
             Label("Calendar", Modifier.weight(1f), color = c.fg)
             if (calendarName != null && hasAccess) T(calendarName, size = 12.sp, color = c.faint, maxLines = 1)

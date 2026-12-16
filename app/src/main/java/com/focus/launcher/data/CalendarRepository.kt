@@ -14,7 +14,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZoneOffset
 
-/** [Settings.calendarKey] values that are not a real calendar; real ones are [CalendarInfo.key]. */
+/** [Settings.calendarKeys] values that are not a real calendar, each only ever alone; real ones are [CalendarInfo.key]. */
 const val CALENDAR_AUTO = "auto"
 const val CALENDAR_ALL = "all"
 
@@ -48,8 +48,8 @@ data class CalendarInfo(
     val shortName: String get() = if ('@' in name) name.substringBefore('@') else name
 }
 
-/** What the home screen's calendar section shows: one calendar (null = all) and its next events. */
-class Agenda(val key: String, val calendar: CalendarInfo?, val events: List<CalEvent>, val loadedAt: Long)
+/** What the home screen's calendar section shows: one calendar or a few (null = all) and their next events. */
+class Agenda(val keys: List<String>, val calendars: List<CalendarInfo>?, val events: List<CalEvent>, val loadedAt: Long)
 
 object CalendarRepository {
     @Volatile
@@ -61,19 +61,21 @@ object CalendarRepository {
     }
 
     /**
-     * The agenda for the calendar setting [key]. Working it out takes three provider queries
+     * The agenda for the calendar setting [keys]. Working it out takes three provider queries
      * (list calendars, count events to find the lived-in one, read the next events), and a launcher
      * comes back to its home screen a hundred times a day, so the answer is kept until the
      * calendar actually changes ([invalidate]), an event in it ends, or it is ten minutes old.
+     * The cache is keyed by the whole list, "p:" and "w:" included: a personal and a work calendar
+     * can have the same id.
      */
-    suspend fun agenda(context: Context, key: String): Agenda {
+    suspend fun agenda(context: Context, keys: List<String>): Agenda {
         val now = System.currentTimeMillis()
         cachedAgenda?.let { cached ->
-            val fresh = cached.key == key && now - cached.loadedAt < AGENDA_MAX_AGE_MS && cached.events.none { !it.allDay && it.end < now }
+            val fresh = cached.keys == keys && now - cached.loadedAt < AGENDA_MAX_AGE_MS && cached.events.none { !it.allDay && it.end < now }
             if (fresh) return cached
         }
-        val calendar = choose(context, key, calendars(context))
-        return Agenda(key, calendar, upcoming(context, calendar), now).also { cachedAgenda = it }
+        val chosen = choose(context, keys, calendars(context))
+        return Agenda(keys, chosen, upcoming(context, chosen), now).also { cachedAgenda = it }
     }
 
     private const val AGENDA_MAX_AGE_MS = 10 * 60_000L
@@ -143,14 +145,16 @@ object CalendarRepository {
     }
 
     /**
-     * Which single calendar the home screen shows: the one picked in settings, or, until the user
-     * picks, the main calendar that actually has something coming up. (The first primary calendar
-     * is often an empty "local account" or an old address.) Null means "all calendars together".
+     * Which calendars the home screen shows: the ones picked in settings (usually one), or, until
+     * the user picks, the main calendar that actually has something coming up. (The first primary
+     * calendar is often an empty "local account" or an old address.) Picked calendars that are gone
+     * are left out; with none left it is the automatic choice again. Null means "all calendars
+     * together" (also when there is no calendar to choose at all).
      */
-    suspend fun choose(context: Context, key: String, available: List<CalendarInfo>): CalendarInfo? = when (key) {
+    suspend fun choose(context: Context, keys: List<String>, available: List<CalendarInfo>): List<CalendarInfo>? = when (keys.firstOrNull()) {
         CALENDAR_ALL -> null
-        CALENDAR_AUTO -> busiest(context, available)
-        else -> available.firstOrNull { it.key == key } ?: busiest(context, available)
+        CALENDAR_AUTO, null -> busiest(context, available)?.let { listOf(it) }
+        else -> available.filter { it.key in keys }.ifEmpty { null } ?: busiest(context, available)?.let { listOf(it) }
     }
 
     private suspend fun busiest(context: Context, available: List<CalendarInfo>): CalendarInfo? {
@@ -187,57 +191,67 @@ object CalendarRepository {
         out
     }
 
-    /** The next few events, soonest first, from [calendar] (null = every visible personal calendar). */
-    suspend fun upcoming(context: Context, calendar: CalendarInfo?, max: Int = 3, daysAhead: Int = 7): List<CalEvent> =
+    /**
+     * The next few events, soonest first, from [calendars] (null = every visible personal calendar).
+     * Personal and work calendars live behind different doors with separate ids, so each door is
+     * asked for its own calendars (`CALENDAR_ID IN (…)`) and the answers are merged.
+     */
+    suspend fun upcoming(context: Context, calendars: List<CalendarInfo>?, max: Int = 3, daysAhead: Int = 7): List<CalEvent> =
         withContext(Dispatchers.IO) {
             if (!hasAccess(context)) return@withContext emptyList()
-            val now = System.currentTimeMillis()
-            val work = calendar?.work == true && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
-            val base = if (work) CalendarContract.Instances.ENTERPRISE_CONTENT_URI else CalendarContract.Instances.CONTENT_URI
-            val uri = base.buildUpon().also {
-                ContentUris.appendId(it, now)
-                ContentUris.appendId(it, now + daysAhead * 86_400_000L)
-            }.build()
-            val calendarId = calendar?.id
-            // The cross-profile door only admits a short list of columns, so keep its query minimal.
-            val selection = buildString {
-                // "Visible" is a switch inside the calendar app. It filters the everything-together
-                // view, but a calendar the user picked here by name is shown regardless.
-                if (calendar == null) append("${CalendarContract.Instances.VISIBLE} = 1")
-                if (calendarId != null) append(if (isEmpty()) "" else " AND ").append("${CalendarContract.Instances.CALENDAR_ID} = ?")
-            }.ifEmpty { null }
-            val out = ArrayList<CalEvent>()
-            try {
-                context.contentResolver.query(
-                    uri,
-                    arrayOf(
-                        CalendarContract.Instances.TITLE,
-                        CalendarContract.Instances.BEGIN,
-                        CalendarContract.Instances.END,
-                        CalendarContract.Instances.ALL_DAY,
-                    ),
-                    selection,
-                    calendarId?.let { arrayOf(it.toString()) },
-                    "${CalendarContract.Instances.BEGIN} ASC",
-                )?.use { c ->
-                    val today = LocalDate.now()
-                    while (c.moveToNext() && out.size < max) {
-                        val event = CalEvent(
-                            title = stripEmoji(c.getString(0).orEmpty()).ifEmpty { "(No title)" },
-                            begin = c.getLong(1),
-                            end = c.getLong(2),
-                            allDay = c.getInt(3) != 0,
-                        )
-                        // Skip all-day entries that really belong to yesterday (UTC storage quirk).
-                        if (event.allDay && event.date().isBefore(today)) continue
-                        if (!event.allDay && event.end < now) continue
-                        out += event
-                    }
-                }
-            } catch (_: Exception) {
-            }
-            out
+            // "Visible" is a switch inside the calendar app. It filters the everything-together
+            // view, but a calendar the user picked here by name is shown regardless.
+            if (calendars == null) return@withContext read(context, CalendarContract.Instances.CONTENT_URI, null, max, daysAhead)
+            val personal = calendars.filter { !it.work }.map { it.id }
+            val work = calendars.filter { it.work }.map { it.id }
+            val mine = if (personal.isEmpty()) emptyList() else read(context, CalendarContract.Instances.CONTENT_URI, personal, max, daysAhead)
+            val theirs = if (work.isEmpty() || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) emptyList()
+            else read(context, CalendarContract.Instances.ENTERPRISE_CONTENT_URI, work, max, daysAhead)
+            if (theirs.isEmpty()) mine else (mine + theirs).sortedBy { it.begin }.take(max)
         }
+
+    /** Up to [max] events from [base] in the next [daysAhead] days: from the calendars [ids], or from every visible one (null). */
+    private fun read(context: Context, base: android.net.Uri, ids: List<Long>?, max: Int, daysAhead: Int): List<CalEvent> {
+        val now = System.currentTimeMillis()
+        val uri = base.buildUpon().also {
+            ContentUris.appendId(it, now)
+            ContentUris.appendId(it, now + daysAhead * 86_400_000L)
+        }.build()
+        // The cross-profile door only admits a short list of columns, so keep its query minimal.
+        val selection = if (ids == null) "${CalendarContract.Instances.VISIBLE} = 1"
+        else "${CalendarContract.Instances.CALENDAR_ID} IN (${ids.joinToString(",") { "?" }})"
+        val out = ArrayList<CalEvent>()
+        try {
+            context.contentResolver.query(
+                uri,
+                arrayOf(
+                    CalendarContract.Instances.TITLE,
+                    CalendarContract.Instances.BEGIN,
+                    CalendarContract.Instances.END,
+                    CalendarContract.Instances.ALL_DAY,
+                ),
+                selection,
+                ids?.map { it.toString() }?.toTypedArray(),
+                "${CalendarContract.Instances.BEGIN} ASC",
+            )?.use { c ->
+                val today = LocalDate.now()
+                while (c.moveToNext() && out.size < max) {
+                    val event = CalEvent(
+                        title = stripEmoji(c.getString(0).orEmpty()).ifEmpty { "(No title)" },
+                        begin = c.getLong(1),
+                        end = c.getLong(2),
+                        allDay = c.getInt(3) != 0,
+                    )
+                    // Skip all-day entries that really belong to yesterday (UTC storage quirk).
+                    if (event.allDay && event.date().isBefore(today)) continue
+                    if (!event.allDay && event.end < now) continue
+                    out += event
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return out
+    }
 
     /**
      * Removes emoji and the invisible characters that glue them together. The launcher is text in
