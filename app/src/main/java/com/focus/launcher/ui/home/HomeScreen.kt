@@ -512,6 +512,8 @@ fun HomeScreen(
                     // One page of the app, if a link to it was given; the app itself otherwise.
                     onOpenApp = { noteApp?.let { app -> if (settings.noteLink.isBlank() || !openLink(context, settings.noteLink, app.packageName)) onLaunch(app) } },
                     onLongClick = { Graph.state.did(Tip.SECTION_APPS); noteMenu = true },
+                    // A checklist line: ticked or opened and saved at once, no editor.
+                    onToggle = { line -> Graph.settings.update { it.copy(note = toggleNoteLine(it.note, line)) } },
                     modifier = Modifier.tipTarget(tip == Tip.SECTION_APPS, c.fg),
                 )
             }
@@ -750,6 +752,7 @@ fun HomeScreen(
             title = "Note",
             initial = settings.note,
             placeholder = "Write something",
+            subtitle = "Start a line with [ ] for a checklist.",
             onDismiss = { editingNote = false },
             multiline = true,
         ) { text ->
