@@ -84,6 +84,11 @@ Built with Kotlin and Jetpack Compose, without the Material library, in about 6,
   (Opened from Focus, the launcher asks; opened from a notification or recents, the timer service
   does. One yes covers the visit, until you are back on a home screen or the screen turns off.)
 - Every time you go past a limit it is counted, and shown back to you.
+- Optional, off by default: **pause before opening** (Settings → App timers → Each visit). An app
+  with a timer first asks "Are you sure you want to open this app?" over a dimmed screen, waits a
+  few seconds while a thin line fills up, then asks how long you want to stay (5, 15 or 30 minutes).
+  When that time is up it asks again over the app, or sends you home and locks the app for a few
+  minutes, as you choose. A tap outside the card closes it, and the app.
 
 **Weekly review**
 - At the end of the week (Sunday 20:00 by default) a line appears on the home screen and a

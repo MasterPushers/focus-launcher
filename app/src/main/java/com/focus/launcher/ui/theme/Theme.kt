@@ -78,8 +78,9 @@ val LocalFocusColors = staticCompositionLocalOf { BlackTheme }
 val LocalFocusFont = staticCompositionLocalOf<FontFamily> { FontFamily.Default }
 val LocalTextScale = staticCompositionLocalOf { 1f }
 
+/** [fill] = false leaves the window see-through: for a card shown over another app ([com.focus.launcher.VisitActivity]). */
 @Composable
-fun FocusTheme(settings: Settings, content: @Composable () -> Unit) {
+fun FocusTheme(settings: Settings, fill: Boolean = true, content: @Composable () -> Unit) {
     val colors = if (settings.darkNow()) BlackTheme else WhiteTheme
     val font = when (settings.font) {
         FontChoice.SANS -> FontFamily.Default
@@ -94,7 +95,9 @@ fun FocusTheme(settings: Settings, content: @Composable () -> Unit) {
     ) {
         // testTagsAsResourceId: the emulator tests (UI Automator) can find elements by their test
         // tag (ui/TestTags.kt). It adds nothing to what is drawn or announced.
-        Box(Modifier.fillMaxSize().background(colors.bg).semantics { testTagsAsResourceId = true }) { content() }
+        Box(
+            Modifier.fillMaxSize().then(if (fill) Modifier.background(colors.bg) else Modifier).semantics { testTagsAsResourceId = true },
+        ) { content() }
     }
 }
 
@@ -122,6 +125,17 @@ fun ComponentActivity.applyFocusWindow(dark: Boolean, hideStatusBar: Boolean = f
     } else {
         controller.show(WindowInsetsCompat.Type.statusBars())
     }
+}
+
+/**
+ * A see-through window (its theme is translucent): what is behind it stays visible under the
+ * card's dimmed backdrop. Only the bars are set up, so their icons read against that backdrop.
+ */
+fun ComponentActivity.applyCardWindow(dark: Boolean) {
+    val transparent = android.graphics.Color.TRANSPARENT
+    val style = if (dark) SystemBarStyle.dark(transparent) else SystemBarStyle.light(transparent, transparent)
+    enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+    preferHighestRefreshRate()
 }
 
 /**

@@ -79,6 +79,16 @@
             android:noHistory="false"
             android:taskAffinity="com.focus.launcher.block" />
 
+        <!-- "Pause before opening": the card before a visit, at its end, and while an app is locked
+             after one. See-through, over the app or the home screen. Its own task, like the wall. -->
+        <activity
+            android:name=".VisitActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleInstance"
+            android:taskAffinity="com.focus.launcher.visit"
+            android:theme="@style/Theme.Focus.Card" />
+
         <service
             android:name=".service.FocusAccessibilityService"
             android:exported="true"
