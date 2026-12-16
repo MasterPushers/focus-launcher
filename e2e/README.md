@@ -14,7 +14,7 @@ else.
 ```
 app/src/androidTest/java/com/focus/launcher/e2e/
   journeys/   the tests. One file per feature, each test one short user story
-  robots/     one per screen (home, app list, wall, limited apps, another app):
+  robots/     one per screen (home, app list, wall, visit card, limited apps, another app):
               the only code that finds elements, taps, swipes and waits
   support/    the device, the clean start (Given), screenshots (Evidence), the emulator guard
 e2e/fixtures/ two tiny apps installed next to Focus: "Dummy Game" (Android files it as a game)
@@ -88,4 +88,5 @@ a phone included, and uninstalls the app afterwards.
 
 Results: `summary.md`, `steps/<Journey>.<test>/NN-step.png` (and `FAILED.png`,
 `FAILED-screen.xml`, `FAILED.txt` where a test failed), `video-N.mp4`, `logcat.txt`.
-The two timer tests wait for real time to pass, about two minutes each.
+The two timer tests, and the two visit tests with the service, wait for real time to pass,
+about two minutes each.

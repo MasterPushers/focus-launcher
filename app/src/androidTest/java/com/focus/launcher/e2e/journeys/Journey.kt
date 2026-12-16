@@ -4,6 +4,7 @@ import com.focus.launcher.e2e.robots.AppListRobot
 import com.focus.launcher.e2e.robots.AppRobot
 import com.focus.launcher.e2e.robots.HomeRobot
 import com.focus.launcher.e2e.robots.LimitedAppsRobot
+import com.focus.launcher.e2e.robots.VisitRobot
 import com.focus.launcher.e2e.robots.WallRobot
 import com.focus.launcher.e2e.support.EmulatorOnly
 import com.focus.launcher.e2e.support.Evidence
@@ -30,6 +31,7 @@ abstract class Journey {
     protected val app = AppRobot(evidence)
     protected val wall = WallRobot(evidence)
     protected val limitedApps = LimitedAppsRobot(evidence)
+    protected val visit = VisitRobot(evidence)
 
     @Before
     fun startOnTheHomePage() {
