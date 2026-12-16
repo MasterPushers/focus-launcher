@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.BasicTextField
@@ -39,6 +40,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,7 +49,10 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -88,6 +93,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.Normalizer
+import kotlin.math.abs
 
 private const val DAY_MS = 86_400_000L
 
@@ -114,6 +120,8 @@ fun DrawerScreen(
     onFolderMenu: (AppFolder) -> Unit,
     /** A tip that is about this page, shown under the search bar until it has been done. */
     hint: String? = null,
+    /** Back to the home screen: a swipe down at the top of the list ([Settings.swipeDownCloses]). */
+    onClose: () -> Unit = {},
 ) {
     val c = LocalFocusColors.current
     val context = LocalContext.current
@@ -153,6 +161,9 @@ fun DrawerScreen(
     LaunchedEffect(sort, isActive) {
         if (isActive && sort != DrawerSort.ALPHA) stats = withContext(Dispatchers.IO) { Graph.usage.sortStats() }
     }
+    // The gesture outlives recompositions: it reads these as they are now.
+    val active by rememberUpdatedState(isActive)
+    val close by rememberUpdatedState(onClose)
     // Usage inside a work profile is invisible to us, so those apps count as 0 and stay
     // alphabetical. sortedByDescending is stable: ties keep their A–Z order.
     val sorted = remember(inProfile, sort, stats) {
@@ -314,7 +325,14 @@ fun DrawerScreen(
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             val showIndex = !searching && sort == DrawerSort.ALPHA && letters.size > 5 && maxHeight > (letters.size * 15).dp
 
-            LazyColumn(Modifier.fillMaxSize(), state = listState) {
+            LazyColumn(
+                Modifier.fillMaxSize().swipeDownToClose(listState, settings.swipeDownCloses, { active }) {
+                    focusManager.clearFocus()
+                    keyboard?.hide()
+                    close()
+                },
+                state = listState,
+            ) {
                 if (!searching && recent.isNotEmpty()) {
                     item(key = "label:recent") { SectionLabel("Installed in the last 24 hours") }
                     items(recent, key = { "recent:" + it.key }) { app ->
@@ -419,6 +437,54 @@ fun DrawerScreen(
         }
     }
 }
+
+/** How far a slow swipe down must go to close the drawer; a flick may be shorter, down to [FLICK_DISTANCE]. */
+private val PULL_DISTANCE = 96.dp
+private val FLICK_DISTANCE = 40.dp
+/** Speed of a flick down that closes the drawer, in dp per second. */
+private const val FLICK_SPEED = 1000f
+
+/**
+ * A swipe down that starts with [list] at its very top goes back home (issue 38). It watches on the
+ * way down (Initial pass) and consumes nothing, so scrolling, taps and long-presses work as before.
+ * A swipe that begins while the list is scrolled away is scrolling, even once it reaches the top;
+ * one that starts from a finger held still past the long-press time is a menu. The A–Z scrubber
+ * lies above the list and takes its own touches, so they never get here.
+ */
+private fun Modifier.swipeDownToClose(list: LazyListState, enabled: Boolean, isActive: () -> Boolean, onClose: () -> Unit): Modifier =
+    if (!enabled) this else pointerInput(list) {
+        val pull = PULL_DISTANCE.toPx()
+        val flick = FLICK_DISTANCE.toPx()
+        val flickSpeed = FLICK_SPEED * density
+        val slop = viewConfiguration.touchSlop
+        val longPress = viewConfiguration.longPressTimeoutMillis
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            if (!isActive() || list.canScrollBackward) return@awaitEachGesture
+            val velocity = VelocityTracker()
+            velocity.addPointerInputChange(down)
+            var moving = false
+            while (true) {
+                val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+                velocity.addPointerInputChange(change)
+                val moved = change.position - down.position
+                val downwards = moved.y > 2 * abs(moved.x)
+                if (!change.pressed) {
+                    // Let go: a quick flick down counts although it covered less ground.
+                    if (moving && downwards && moved.y > flick && velocity.calculateVelocity().y > flickSpeed && !list.canScrollBackward) onClose()
+                    break
+                }
+                if (!moving && moved.getDistance() > slop) {
+                    if (change.uptimeMillis - down.uptimeMillis >= longPress) break
+                    moving = true
+                }
+                if (moving && downwards && moved.y > pull) {
+                    if (!list.canScrollBackward) onClose()
+                    break
+                }
+            }
+        }
+    }
 
 @Composable
 private fun SectionLabel(text: String, top: Int = 10) {

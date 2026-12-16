@@ -294,6 +294,7 @@ internal fun DrawerPage(settings: Settings, onBack: () -> Unit, go: (String) -> 
         Section("List")
         ToggleRow("Recently installed", settings.showRecentInstalls, subtitle = "Apps installed in the last 24 hours, at the top.") { v -> update { it.copy(showRecentInstalls = v) } }
         ToggleRow("Show timer progress", settings.showUsageInDrawer, subtitle = "“12m / 30m” next to every app that has a daily limit.") { v -> update { it.copy(showUsageInDrawer = v) } }
+        ToggleRow("Swipe down to close", settings.swipeDownCloses, subtitle = "At the top of the list, swipe down to go back home.") { v -> update { it.copy(swipeDownCloses = v) } }
         SettingRow("Hidden apps", value = settings.hidden.size.toString(), onClick = { go(Routes.HIDDEN) })
     }
 }
