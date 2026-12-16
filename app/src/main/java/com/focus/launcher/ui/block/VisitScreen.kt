@@ -3,7 +3,6 @@ package com.focus.launcher.ui.block
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,14 +21,17 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -44,6 +46,7 @@ import com.focus.launcher.ui.components.T
 import com.focus.launcher.ui.components.VSpace
 import com.focus.launcher.ui.theme.LocalFocusColors
 import com.focus.launcher.util.formatDuration
+import kotlin.math.floor
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -156,9 +159,23 @@ private fun Ask(request: VisitRequest, settings: Settings, onClose: () -> Unit, 
 
     val seconds = settings.pauseSeconds.coerceAtLeast(0)
     var wait by remember(request) { mutableIntStateOf(seconds) }
-    val filled = remember(request) { Animatable(if (seconds == 0) 1f else 0f) }
+    // The line follows the clock, not an animation: with animations switched off (Developer options,
+    // "Remove animations") an animation jumps to its end and the line would be full at once. In that
+    // case it fills in one step per second instead of moving smoothly.
+    val context = LocalContext.current
+    val stepped = remember {
+        android.provider.Settings.Global.getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+    }
+    val filled = remember(request) { mutableFloatStateOf(if (seconds == 0) 1f else 0f) }
     LaunchedEffect(request) {
-        launch { filled.animateTo(1f, tween(durationMillis = seconds * 1_000, easing = LinearEasing)) }
+        if (seconds > 0) launch {
+            val start = withFrameMillis { it }
+            val total = seconds * 1_000f
+            while (filled.floatValue < 1f) {
+                val f = ((withFrameMillis { it } - start) / total).coerceAtMost(1f)
+                filled.floatValue = if (stepped && f < 1f) floor(f * seconds) / seconds else f
+            }
+        }
         while (wait > 0) {
             delay(1_000)
             wait--
@@ -167,7 +184,7 @@ private fun Ask(request: VisitRequest, settings: Settings, onClose: () -> Unit, 
     val ready = wait <= 0
 
     VSpace(24.dp)
-    ProgressLine({ filled.value })
+    ProgressLine({ filled.floatValue })
     VSpace(18.dp)
     Label(
         when {
