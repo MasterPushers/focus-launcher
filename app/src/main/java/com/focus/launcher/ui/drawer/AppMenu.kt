@@ -86,6 +86,7 @@ fun AppMenu(
     when (sub) {
         Sub.NONE -> {
             val status = buildList {
+                if (app.isPrivate) add("Private space")
                 if (app.isRenamed) add(app.systemLabel)
                 if (used != null && used > 0) add("${formatDuration(used)} today")
                 if (limit != null) add("limit ${formatMinutes(limit.minutes)}")
@@ -113,34 +114,38 @@ fun AppMenu(
                     Graph.apps.openAppInfo(app)
                     onDismiss()
                 }
-                MenuRow(
-                    if (isFavorite) "Remove from fast apps" else "Move to fast apps",
-                    detail = "${favorites.size} / $MAX_FAVORITES",
-                ) {
-                    when {
-                        isFavorite -> {
-                            Graph.settings.update { it.copy(favorites = favorites - app.key) }
-                            onDismiss()
-                        }
-                        favorites.size >= MAX_FAVORITES -> sub = Sub.REPLACE
-                        else -> {
-                            Graph.settings.update { it.copy(favorites = favorites + app.key) }
-                            Toast.makeText(context, "${app.label} is on your home screen", Toast.LENGTH_SHORT).show()
-                            onDismiss()
+                // A private-space app is only opened, looked up or uninstalled here: anything else would
+                // write its name into Focus's settings or put it on the home screen, outside the space.
+                if (!app.isPrivate) {
+                    MenuRow(
+                        if (isFavorite) "Remove from fast apps" else "Move to fast apps",
+                        detail = "${favorites.size} / $MAX_FAVORITES",
+                    ) {
+                        when {
+                            isFavorite -> {
+                                Graph.settings.update { it.copy(favorites = favorites - app.key) }
+                                onDismiss()
+                            }
+                            favorites.size >= MAX_FAVORITES -> sub = Sub.REPLACE
+                            else -> {
+                                Graph.settings.update { it.copy(favorites = favorites + app.key) }
+                                Toast.makeText(context, "${app.label} is on your home screen", Toast.LENGTH_SHORT).show()
+                                onDismiss()
+                            }
                         }
                     }
-                }
-                MenuRow("Folder", detail = settings.folderOf(app.key)?.name?.let { if (it.length > 20) it.take(19) + "…" else it } ?: "none") { sub = Sub.FOLDER }
-                if (Graph.apps.canLimit(app.packageName)) {
-                    MenuRow("App timer", detail = limit?.let { formatMinutes(it.minutes) + " a day" } ?: "Off") { sub = Sub.TIMER }
-                }
-                MenuRow("Rename") { sub = Sub.RENAME }
-                MenuRow(if (isHidden) "Unhide app" else "Hide app") {
-                    Graph.settings.update { s -> s.copy(hidden = if (isHidden) s.hidden - app.key else s.hidden + app.key) }
-                    if (!isHidden) {
-                        Toast.makeText(context, "Hidden. Bring it back from Settings → App drawer", Toast.LENGTH_LONG).show()
+                    MenuRow("Folder", detail = settings.folderOf(app.key)?.name?.let { if (it.length > 20) it.take(19) + "…" else it } ?: "none") { sub = Sub.FOLDER }
+                    if (Graph.apps.canLimit(app.packageName)) {
+                        MenuRow("App timer", detail = limit?.let { formatMinutes(it.minutes) + " a day" } ?: "Off") { sub = Sub.TIMER }
                     }
-                    onDismiss()
+                    MenuRow("Rename") { sub = Sub.RENAME }
+                    MenuRow(if (isHidden) "Unhide app" else "Hide app") {
+                        Graph.settings.update { s -> s.copy(hidden = if (isHidden) s.hidden - app.key else s.hidden + app.key) }
+                        if (!isHidden) {
+                            Toast.makeText(context, "Hidden. Bring it back from Settings → App drawer", Toast.LENGTH_LONG).show()
+                        }
+                        onDismiss()
+                    }
                 }
             }
         }

@@ -1,5 +1,9 @@
 package com.focus.launcher.ui.drawer
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -28,6 +32,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.BasicTextField
@@ -39,6 +44,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,7 +53,10 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -60,6 +69,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.focus.launcher.Graph
 import com.focus.launcher.data.AppEntry
 import com.focus.launcher.data.AppFolder
@@ -73,7 +83,6 @@ import com.focus.launcher.ui.components.ChoiceDialog
 import com.focus.launcher.ui.components.Hairline
 import com.focus.launcher.ui.components.Label
 import com.focus.launcher.ui.components.T
-import com.focus.launcher.ui.components.TabChip
 import com.focus.launcher.ui.components.VSpace
 import com.focus.launcher.ui.components.WorkBadge
 import com.focus.launcher.ui.components.focusTextStyle
@@ -88,6 +97,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.Normalizer
+import kotlin.math.abs
 
 private const val DAY_MS = 86_400_000L
 
@@ -95,6 +105,8 @@ private const val DAY_MS = 86_400_000L
  * Page two of the launcher: a search bar, the apps installed in the last 24 hours, and every app
  * as a plain list. With a work profile the list splits into Personal / Work tabs; "Sort" orders it
  * A–Z, by most used or by last used. Search always covers both profiles. No icons anywhere.
+ * Android 15's private space gets a Private tab (issue 15, `ProfileTabs.kt`); its apps are listed
+ * there and nowhere else, not in the search either.
  * Folders (issue 64) sit above the apps, by name, closed until tapped; an app in a folder is shown
  * inside it, not a second time in the list. Long-press a row, folder or app, for its menu.
  */
@@ -114,6 +126,8 @@ fun DrawerScreen(
     onFolderMenu: (AppFolder) -> Unit,
     /** A tip that is about this page, shown under the search bar until it has been done. */
     hint: String? = null,
+    /** Back to the home screen: a swipe down at the top of the list ([Settings.swipeDownCloses]). */
+    onClose: () -> Unit = {},
 ) {
     val c = LocalFocusColors.current
     val context = LocalContext.current
@@ -126,14 +140,44 @@ fun DrawerScreen(
     val visible = remember(apps, settings.hidden) { apps.filter { it.key !in settings.hidden } }
     // Stripping accents is the expensive part of search; do it once per list, not per keystroke.
     val searchNames = remember(visible) { visible.associate { it.key to normalize(it.label) } }
+    // The letters each name can be typed by ("fe" for FairEmail), also once per list.
+    val searchCapitals = remember(visible) { visible.associate { it.key to capitals(it.label) } }
     val searching = query.isNotBlank()
 
     val hasWork = remember(visible) { visible.any { it.isWorkProfile } }
-    var showWork by remember { mutableStateOf(false) }
-    // The tab choice only counts while there is a work profile to show.
-    val workTab = hasWork && showWork
-    val inProfile = remember(visible, hasWork, workTab) {
-        if (hasWork) visible.filter { it.isWorkProfile == workTab } else visible
+    // Android 15's private space: null without one. Its apps never come in through `apps`, and
+    // carry no install time, so "Installed in the last 24 hours" never lists them.
+    val space by Graph.apps.privateSpace.collectAsStateWithLifecycle()
+    var tab by remember { mutableStateOf(DrawerTab.PERSONAL) }
+    // Found through the search while Android hides the locked space: its tab stays for this visit.
+    var askedPrivate by remember { mutableStateOf(false) }
+    val tabs = drawerTabs(hasWork, showsPrivateTab(space != null, space?.locked == true, space?.hiddenWhileLocked == true, askedPrivate))
+    // The tab choice only counts while that tab is there.
+    val shown = shownTab(tab, tabs)
+    val workTab = shown == DrawerTab.WORK
+    val privateTab = shown == DrawerTab.PRIVATE
+    // Search alone (issue 60): with the list switched off, nothing but the search bar until something is typed.
+    // Not on the Private tab: the space is opened on purpose (by its search row), and its apps are never searchable.
+    val listHidden = !searching && !settings.showAppsBeforeTyping && !privateTab
+    val inProfile = remember(visible, hasWork, workTab, privateTab, space) {
+        when {
+            privateTab -> space?.apps.orEmpty()
+            hasWork -> visible.filter { it.isWorkProfile == workTab }
+            else -> visible
+        }
+    }
+    // The private space's own rows: "locked" on its tab, or the space itself as a search result.
+    val privateLocked = privateTab && !searching && space?.locked == true
+    val privateFound = searching && space != null && looksForPrivateSpace(query)
+    // Opening the drawer checks the private space is as shown. Leaving it hides a space that was
+    // only found through the search; the tab choice stays, as Work's does (Android's PIN screen
+    // can take the launcher off the screen, and after it the Private tab should be waiting).
+    LaunchedEffect(isActive) {
+        if (isActive) {
+            withContext(Dispatchers.IO) { Graph.apps.checkPrivateSpace() }
+        } else {
+            askedPrivate = false
+        }
     }
 
     val sort = settings.drawerSort
@@ -148,16 +192,20 @@ fun DrawerScreen(
             keyboard?.hide()
         }
     }
-    LaunchedEffect(sort, isActive) {
-        if (isActive && sort != DrawerSort.ALPHA) stats = withContext(Dispatchers.IO) { Graph.usage.sortStats() }
+    // Search results ignore the sort, so without the list there is nothing to read this for.
+    LaunchedEffect(sort, isActive, settings.showAppsBeforeTyping) {
+        if (isActive && settings.showAppsBeforeTyping && sort != DrawerSort.ALPHA) stats = withContext(Dispatchers.IO) { Graph.usage.sortStats() }
     }
+    // The gesture outlives recompositions: it reads these as they are now.
+    val active by rememberUpdatedState(isActive)
+    val close by rememberUpdatedState(onClose)
     // Usage inside a work profile is invisible to us, so those apps count as 0 and stay
     // alphabetical. sortedByDescending is stable: ties keep their A–Z order.
     val sorted = remember(inProfile, sort, stats) {
         when (sort) {
             DrawerSort.ALPHA -> inProfile
-            DrawerSort.MOST_USED -> inProfile.sortedByDescending { if (it.isWorkProfile) 0L else stats[it.packageName]?.first ?: 0L }
-            DrawerSort.RECENT -> inProfile.sortedByDescending { if (it.isWorkProfile) 0L else stats[it.packageName]?.second ?: 0L }
+            DrawerSort.MOST_USED -> inProfile.sortedByDescending { if (!it.isPersonal) 0L else stats[it.packageName]?.first ?: 0L }
+            DrawerSort.RECENT -> inProfile.sortedByDescending { if (!it.isPersonal) 0L else stats[it.packageName]?.second ?: 0L }
         }
     }
     // Folders, by name. Each shows the apps of this tab that are in it, in the list's order; one
@@ -169,17 +217,21 @@ fun DrawerScreen(
     val toggle: (String) -> Unit = { id -> open = if (id in open) open - id else open + id }
     // Search ignores tab and sort: it looks through both profiles and ranks by match. Apps in
     // folders match like any other app; a folder whose name matches is listed after them.
-    val ranked = remember(visible, query, searchNames) {
-        if (query.isBlank()) emptyList() else rankApps(visible, query, searchNames)
+    val ranked = remember(visible, query, searchNames, searchCapitals) {
+        if (query.isBlank()) emptyList() else rankApps(visible, query, searchNames, searchCapitals)
     }
-    val results = remember(ranked, grouping, query) { if (query.isBlank()) grouping.loose else ranked.map { it.second } }
+    val results = remember(ranked, grouping, query, listHidden) {
+        if (searching) ranked.map { it.second } else if (listHidden) emptyList() else grouping.loose
+    }
     val rankedFolders = remember(visible, folders, query) {
         if (query.isBlank() || folders.isEmpty()) emptyList()
-        else rankMatches(groupIntoFolders(visible, folders) { it.key }.folders, normalize(query)) { normalize(it.first.name) }
+        else rankMatches(groupIntoFolders(visible, folders) { it.key }.folders, normalize(query), { capitals(it.first.name) }) { normalize(it.first.name) }
     }
-    val shownFolders = if (searching) rankedFolders.map { it.second } else grouping.folders
-    val recent = remember(inProfile, settings.showRecentInstalls) {
-        if (!settings.showRecentInstalls) emptyList()
+    // A sum typed into the search (issue 60): its answer is the first row, and a tap copies it.
+    val calculation = remember(query) { if (searching) calculate(query) else null }
+    val shownFolders = if (searching) rankedFolders.map { it.second } else if (listHidden) emptyList() else grouping.folders
+    val recent = remember(inProfile, settings.showRecentInstalls, listHidden) {
+        if (!settings.showRecentInstalls || listHidden) emptyList()
         else {
             val cutoff = System.currentTimeMillis() - DAY_MS
             inProfile.filter { it.firstInstallTime >= cutoff && it.packageName != Graph.app.packageName }
@@ -214,7 +266,7 @@ fun DrawerScreen(
         }
     }
     // stats is a key too: when it arrives the list reorders, and a keyed list would follow the old top row.
-    LaunchedEffect(query, workTab, sort, stats) { listState.scrollToItem(0) }
+    LaunchedEffect(query, shown, sort, stats) { listState.scrollToItem(0) }
     // A new folder's row goes in above the row at the top, and the list would keep that row at the
     // top, leaving the new folder just out of sight. At the top of the list, show it.
     val folderCount = grouping.folders.size
@@ -223,8 +275,9 @@ fun DrawerScreen(
     }
     // Optional: open the app as soon as the search narrows down to exactly one (by name; see soleMatch).
     // A folder whose name holds the words may be what is wanted: then nothing opens by itself.
+    // Nor does anything open while the search is a sum: its answer is what was asked for.
     LaunchedEffect(ranked, rankedFolders, query) {
-        if (settings.autoLaunch && isActive && query.trim().length >= 2 && rankedFolders.none { it.first <= RANK_INSIDE }) {
+        if (settings.autoLaunch && isActive && calculation == null && query.trim().length >= 2 && rankedFolders.none { it.first <= RANK_INSIDE }) {
             soleMatch(ranked)?.let(onLaunch)
         }
     }
@@ -259,12 +312,13 @@ fun DrawerScreen(
                     imeAction = ImeAction.Go,
                 ),
                 // Go opens the best match; with only a folder matching it opens that; with nothing
-                // matching, it searches the web for the words.
+                // matching, it searches the web for the words. A sum's answer comes first: Go copies it.
                 keyboardActions = KeyboardActions(onAny = {
                     if (searching) {
                         val app = results.firstOrNull()
                         val folder = shownFolders.firstOrNull()?.first
                         when {
+                            calculation != null -> copyAnswer(context, calculation)
                             app != null -> onLaunch(app)
                             folder != null -> {
                                 open = open + folder.id
@@ -288,23 +342,25 @@ fun DrawerScreen(
         }
 
         // Tabs and sort. Chips and the sort text carry their own padding, so both edges land on 30dp.
-        if (!searching) {
+        if (!searching && !listHidden) {
             Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (hasWork) {
-                    TabChip("Personal", !workTab) { showWork = false }
-                    TabChip("Work", workTab) { showWork = true }
-                }
+                ProfileTabs(tabs, shown) { tab = it }
                 Spacer(Modifier.weight(1f))
-                T(
-                    "Sort: ${sort.label}",
-                    Modifier.press { sortDialog = true }.padding(horizontal = 12.dp, vertical = 8.dp),
-                    size = 13.sp, color = c.dim, maxLines = 1,
-                )
+                // On the Private tab "Lock" takes the place of "Sort": private apps have no usage to sort by.
+                if (privateTab) {
+                    if (space?.locked == false) PrivateLockButton { lockPrivateSpace(context, true) }
+                } else {
+                    T(
+                        "Sort: ${sort.label}",
+                        Modifier.press { sortDialog = true }.padding(horizontal = 12.dp, vertical = 8.dp),
+                        size = 13.sp, color = c.dim, maxLines = 1,
+                    )
+                }
             }
         }
 
         // Framed like the tips on the home page, so it reads as a tip and not as part of the list.
-        if (hint != null && !searching) {
+        if (hint != null && !searching && !listHidden) {
             T(hint, Modifier.padding(horizontal = 24.dp, vertical = 6.dp).border(1.dp, c.fg, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 9.dp), size = 15.sp, lineHeight = 21.sp)
         }
 
@@ -312,7 +368,17 @@ fun DrawerScreen(
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             val showIndex = !searching && sort == DrawerSort.ALPHA && letters.size > 5 && maxHeight > (letters.size * 15).dp
 
-            LazyColumn(Modifier.fillMaxSize(), state = listState) {
+            LazyColumn(
+                Modifier.fillMaxSize().swipeDownToClose(listState, settings.swipeDownCloses, { active }) {
+                    focusManager.clearFocus()
+                    keyboard?.hide()
+                    close()
+                },
+                state = listState,
+            ) {
+                if (calculation != null) {
+                    item(key = "calc") { CalculationRow(calculation) { copyAnswer(context, calculation) } }
+                }
                 if (!searching && recent.isNotEmpty()) {
                     item(key = "label:recent") { SectionLabel("Installed in the last 24 hours") }
                     items(recent, key = { "recent:" + it.key }) { app ->
@@ -325,7 +391,18 @@ fun DrawerScreen(
                     AppRow(app, settings, today, showIndex, onLaunch, onAppMenu)
                 }
                 if (searching) folderItems(shownFolders, open, settings, today, showIndex, toggle, onLaunch, onAppMenu, onFolderMenu)
-                if (results.isEmpty() && shownFolders.isEmpty()) {
+                if (privateLocked) privateLockedItem { lockPrivateSpace(context, false) }
+                if (privateFound) {
+                    privateSearchItem(space?.locked == true) {
+                        onQueryChange("")
+                        tab = DrawerTab.PRIVATE
+                        askedPrivate = true
+                        focusManager.clearFocus()
+                        keyboard?.hide()
+                        if (space?.locked == true) lockPrivateSpace(context, false)
+                    }
+                }
+                if (results.isEmpty() && shownFolders.isEmpty() && !listHidden && calculation == null && !privateLocked && !privateFound) {
                     item(key = "empty") {
                         T(
                             if (!loaded) "Loading…" else if (searching) "No app matches “${query.trim()}”" else "No apps",
@@ -416,6 +493,76 @@ fun DrawerScreen(
             Graph.settings.update { it.copy(drawerSort = v) }
         }
     }
+}
+
+/** How far a slow swipe down must go to close the drawer; a flick may be shorter, down to [FLICK_DISTANCE]. */
+private val PULL_DISTANCE = 96.dp
+private val FLICK_DISTANCE = 40.dp
+/** Speed of a flick down that closes the drawer, in dp per second. */
+private const val FLICK_SPEED = 1000f
+
+/**
+ * A swipe down that starts with [list] at its very top goes back home (issue 38). It watches on the
+ * way down (Initial pass) and consumes nothing, so scrolling, taps and long-presses work as before.
+ * A swipe that begins while the list is scrolled away is scrolling, even once it reaches the top;
+ * one that starts from a finger held still past the long-press time is a menu. The A–Z scrubber
+ * lies above the list and takes its own touches, so they never get here.
+ */
+private fun Modifier.swipeDownToClose(list: LazyListState, enabled: Boolean, isActive: () -> Boolean, onClose: () -> Unit): Modifier =
+    if (!enabled) this else pointerInput(list) {
+        val pull = PULL_DISTANCE.toPx()
+        val flick = FLICK_DISTANCE.toPx()
+        val flickSpeed = FLICK_SPEED * density
+        val slop = viewConfiguration.touchSlop
+        val longPress = viewConfiguration.longPressTimeoutMillis
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            if (!isActive() || list.canScrollBackward) return@awaitEachGesture
+            val velocity = VelocityTracker()
+            velocity.addPointerInputChange(down)
+            var moving = false
+            while (true) {
+                val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+                velocity.addPointerInputChange(change)
+                val moved = change.position - down.position
+                val downwards = moved.y > 2 * abs(moved.x)
+                if (!change.pressed) {
+                    // Let go: a quick flick down counts although it covered less ground.
+                    if (moving && downwards && moved.y > flick && velocity.calculateVelocity().y > flickSpeed && !list.canScrollBackward) onClose()
+                    break
+                }
+                if (!moving && moved.getDistance() > slop) {
+                    if (change.uptimeMillis - down.uptimeMillis >= longPress) break
+                    moving = true
+                }
+                if (moving && downwards && moved.y > pull) {
+                    if (!list.canScrollBackward) onClose()
+                    break
+                }
+            }
+        }
+    }
+
+/** "12 × 3 = 36", at the top of the results. A tap copies the answer. */
+@Composable
+private fun CalculationRow(calc: Calculation, onCopy: () -> Unit) {
+    val c = LocalFocusColors.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .press(onClick = onCopy)
+            .padding(start = ROW_START, end = 30.dp, top = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        T("${calc.expression} = ${calc.result}", Modifier.weight(1f), size = 20.sp, maxLines = 3, lineHeight = 26.sp)
+        T("Copy", size = 13.sp, color = c.dim, maxLines = 1)
+    }
+}
+
+private fun copyAnswer(context: Context, calc: Calculation) {
+    context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Result", calc.result))
+    Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
 }
 
 @Composable
@@ -528,7 +675,7 @@ private val UNDECOMPOSED = mapOf(
     'ß' to "ss", 'æ' to "ae", 'œ' to "oe", 'þ' to "th",
 )
 
-private fun normalize(text: String): String {
+internal fun normalize(text: String): String {
     val plain = MARKS.replace(Normalizer.normalize(text, Normalizer.Form.NFD), "").lowercase().trim()
     if (plain.none { it in UNDECOMPOSED }) return plain
     return buildString(plain.length) { plain.forEach { c -> append(UNDECOMPOSED[c] ?: c) } }
@@ -536,15 +683,23 @@ private fun normalize(text: String): String {
 
 /**
  * Filters [apps] by [query]. Best matches first: name starts with the query, then a word in the
- * name starts with it, then it appears anywhere, then initials ("gm" finds Google Maps), and
- * finally a loose in-order match for typos of three letters or more.
+ * name starts with it, then it appears anywhere, then initials or capitals ("gm" finds Google Maps,
+ * "fe" FairEmail; see [capitals]), and finally a loose in-order match for typos of three letters or more.
  */
 fun searchApps(apps: List<AppEntry>, query: String, names: Map<String, String> = emptyMap()): List<AppEntry> =
     if (normalize(query).isEmpty()) apps else rankApps(apps, query, names).map { it.second }
 
-/** [searchApps] with each app's rank ([RANK_START] … [RANK_LOOSE]), best first. */
-fun rankApps(apps: List<AppEntry>, query: String, names: Map<String, String> = emptyMap()): List<Pair<Int, AppEntry>> =
-    rankMatches(apps, normalize(query)) { app -> names[app.key] ?: normalize(app.label) }
+/**
+ * [searchApps] with each app's rank ([RANK_START] … [RANK_LOOSE]), best first. [names] and [caps]
+ * hold each app's [normalize]d name and its [capitals] by [AppEntry.key], worked out once per list.
+ */
+fun rankApps(
+    apps: List<AppEntry>,
+    query: String,
+    names: Map<String, String> = emptyMap(),
+    caps: Map<String, String> = emptyMap(),
+): List<Pair<Int, AppEntry>> =
+    rankMatches(apps, normalize(query), { app -> caps[app.key] ?: capitals(app.label) }) { app -> names[app.key] ?: normalize(app.label) }
 
 const val RANK_START = 0
 const val RANK_WORD = 1
@@ -552,18 +707,23 @@ const val RANK_INSIDE = 2
 const val RANK_INITIALS = 3
 const val RANK_LOOSE = 4
 
-/** The ranking itself, on names already normalized; [q] too. Kept free of Android types so it can be unit tested. */
-internal fun <T> rankMatches(items: List<T>, q: String, nameOf: (T) -> String): List<Pair<Int, T>> {
+/**
+ * The ranking itself, on names already normalized; [q] too. Kept free of Android types so it can be
+ * unit tested. [capitalsOf] gives an item's [capitals]; without it only word initials count.
+ * A match by capitals ranks as initials, below every match by name, so it never hides one (issue 53).
+ */
+internal fun <T> rankMatches(items: List<T>, q: String, capitalsOf: ((T) -> String)? = null, nameOf: (T) -> String): List<Pair<Int, T>> {
     if (q.isEmpty()) return emptyList()
     val ranked = ArrayList<Pair<Int, T>>()
     for (item in items) {
         val name = nameOf(item)
-        val words = name.split(' ', '-', '_', '.', ':').filter { it.isNotEmpty() }
+        val words = name.split(*WORD_BREAKS).filter { it.isNotEmpty() }
         val rank = when {
             name.startsWith(q) -> RANK_START
             words.any { it.startsWith(q) } -> RANK_WORD
             name.contains(q) -> RANK_INSIDE
             words.size > 1 && words.map { it[0] }.joinToString("").startsWith(q) -> RANK_INITIALS
+            capitalsOf != null && matchesCapitals(q, capitalsOf(item)) -> RANK_INITIALS
             q.length >= 3 && isSubsequence(q, name) -> RANK_LOOSE
             else -> continue
         }
@@ -582,6 +742,46 @@ internal fun <T> soleMatch(ranked: List<Pair<Int, T>>): T? {
     val byName = ranked.filter { it.first <= RANK_INSIDE }
     return byName.ifEmpty { ranked }.singleOrNull()?.second
 }
+
+/** What separates the words of a name, for ranking and for [capitals]. */
+private val WORD_BREAKS = charArrayOf(' ', '-', '_', '.', ':')
+
+/**
+ * The letters a name can be typed by (issue 18): the first letter or digit of every word, and every
+ * capital that follows a small letter. "FairEmail" → "fe", "Battery Monitor" → "bm",
+ * "Tiny Tiny RSS" → "ttr", "WhatsApp" → "wa", "K-9 Mail" → "k9m". Read from the name as shown,
+ * since normalizing lowercases it; accents are dropped and the result is [normalize]d like the names.
+ */
+internal fun capitals(label: String): String {
+    val out = StringBuilder()
+    var wordStart = true
+    var afterSmall = false
+    for (ch in Normalizer.normalize(label, Normalizer.Form.NFD)) {
+        when {
+            ch.category == CharCategory.NON_SPACING_MARK -> continue // an accent: "É" counts as "E"
+            ch.isWhitespace() || ch in WORD_BREAKS -> { wordStart = true; afterSmall = false }
+            wordStart -> if (ch.isLetterOrDigit()) {
+                out.append(ch)
+                wordStart = false
+                afterSmall = ch.isLowerCase()
+            }
+            else -> {
+                if (ch.isUpperCase() && afterSmall) out.append(ch)
+                afterSmall = ch.isLowerCase()
+            }
+        }
+    }
+    return normalize(out.toString())
+}
+
+/**
+ * Whether [q] (two letters or more) picks out [caps] in order, starting with the first one:
+ * "tr" finds Tiny Tiny RSS ("ttr"), "gm" finds Google Play Music ("gpm"). The first letter has to
+ * be the name's first: "pm" would also find Google Play Music, but letting every capital start a
+ * match makes two-letter searches list half the phone.
+ */
+internal fun matchesCapitals(q: String, caps: String): Boolean =
+    q.length >= 2 && caps.isNotEmpty() && q[0] == caps[0] && isSubsequence(q, caps)
 
 private fun isSubsequence(needle: String, haystack: String): Boolean {
     var i = 0

@@ -93,6 +93,7 @@ import com.focus.launcher.data.folderIdOf
 import com.focus.launcher.data.CalEvent
 import com.focus.launcher.data.CalendarInfo
 import com.focus.launcher.data.CalendarRepository
+import com.focus.launcher.data.calendarsLabel
 import com.focus.launcher.data.ClockStyle
 import com.focus.launcher.data.DayUsage
 import com.focus.launcher.data.FontChoice
@@ -121,6 +122,7 @@ import com.focus.launcher.ui.launchOptions
 import com.focus.launcher.ui.theme.LocalFocusColors
 import com.focus.launcher.util.Perms
 import java.time.LocalDate
+import java.time.ZoneId
 
 /**
  * Page one of the launcher. Top to bottom: the clock, today's screen time in plain words under it,
@@ -162,13 +164,13 @@ fun HomeScreen(
     var calendarAccess by remember { mutableStateOf(CalendarRepository.hasAccess(context)) }
     var events by remember { mutableStateOf(emptyList<CalEvent>()) }
     val askCalendar = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { calendarAccess = it }
-    var shownCalendar by remember { mutableStateOf<CalendarInfo?>(null) }
-    LaunchedEffect(settings.showCalendar, settings.calendarKey, resumeCount, calendarAccess) {
+    var shownCalendars by remember { mutableStateOf<List<CalendarInfo>?>(null) }
+    LaunchedEffect(settings.showCalendar, settings.calendarKeys, resumeCount, calendarAccess) {
         if (settings.showCalendar) {
             calendarAccess = CalendarRepository.hasAccess(context)
-            // Exactly one calendar is shown: the chosen one, else the main one with events coming up.
-            val agenda = CalendarRepository.agenda(context, settings.calendarKey)
-            shownCalendar = agenda.calendar
+            // The chosen calendar (or the few chosen together), else the main one with events coming up.
+            val agenda = CalendarRepository.agenda(context, settings.calendarKeys)
+            shownCalendars = agenda.calendars
             events = agenda.events
         }
     }
@@ -188,6 +190,10 @@ fun HomeScreen(
         onDispose { if (registered) context.contentResolver.unregisterContentObserver(observer) }
     }
 
+    // The next alarm, as a line under the clock (issue 22); nothing is read or registered while it is off.
+    val nextAlarm by rememberNextAlarm(settings.showNextAlarm)
+    val locale = currentLocale()
+
     // The music section is there while there is music (and for a minute after it stopped), unless
     // it was asked to stay. Its line and its share of the height come and go with it.
     val music = rememberMusicState(enabled = settings.showMusic, resumeCount = resumeCount)
@@ -204,14 +210,17 @@ fun HomeScreen(
     // One-time how-tos: gone once their job is done (issues 19 and 60).
     val appsFound by Graph.state.appsFound.collectAsStateWithLifecycle()
     val noteWritten by Graph.state.noteWritten.collectAsStateWithLifecycle()
-    // A tip about something that is not on the screen teaches nothing: pass over it.
-    LaunchedEffect(tip, settings.showMusic, settings.showNote, settings.showShortcuts, settings.favorites.size, settings.showScreenTime) {
-        val absent = (tip == Tip.SECTION_APPS && !settings.showMusic && !settings.showNote) || (tip == Tip.CORNERS && !settings.showShortcuts) ||
+    // A tip about something that is not on the screen teaches nothing: pass over it. The calendar
+    // counts as a section only below the clock; beside it, its long-press chooses that side.
+    val calendarBelow = settings.showCalendar && !(settings.clockStyle == ClockStyle.SPLIT && settings.splitShows() == SplitSide.CALENDAR)
+    LaunchedEffect(tip, settings.showMusic, settings.showNote, calendarBelow, settings.showShortcuts, settings.favorites.size, settings.showScreenTime) {
+        val absent = (tip == Tip.SECTION_APPS && !settings.showMusic && !settings.showNote && !calendarBelow) || (tip == Tip.CORNERS && !settings.showShortcuts) ||
             (tip == Tip.FAST_APPS && settings.favorites.size < 2) || (tip == Tip.SCREEN_TIME && !settings.showScreenTime)
         if (absent) Graph.state.nextTip()
     }
     var editingNote by remember { mutableStateOf(false) }
     var choosingMusicApp by remember { mutableStateOf(false) }
+    var choosingCalendarApp by remember { mutableStateOf(false) }
     var choosingNoteApp by remember { mutableStateOf(false) }
     var noteMenu by remember { mutableStateOf(false) }
     var editingNoteLink by remember { mutableStateOf(false) }
@@ -324,18 +333,21 @@ fun HomeScreen(
             TimeFormat.H24 -> true
             TimeFormat.H12 -> false
         }
+        val alarm = alarmText(nextAlarm, now.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(), ZoneId.systemDefault(), use24h, locale)
         val halfWidth = (maxWidth.value - 36f) / 2f - 30f // column padding, then the half's own padding
         val amPmWidth = if (use24h) 0f else 26f * textScale
         val emsWide = if (settings.font == FontChoice.MONO) 3.1f else 2.75f
         val splitTimeSp = ((halfWidth - amPmWidth) / emsWide / textScale).coerceIn(30f, 56f)
 
         fun heightOf(fit: Fit): Float {
-            val splitClock = (splitTimeSp * 1.2f + 42f) * textScale + 16f
+            // The alarm line: 12sp inside the split clock's left half, 14sp under the other two; 4dp above and below.
+            val alarmLine = if (alarm == null) 0f else if (clockStyle == ClockStyle.SPLIT) 8f + 16f * textScale else 8f + 19f * textScale
+            val splitClock = (splitTimeSp * 1.2f + 42f) * textScale + 16f + alarmLine
             val splitSide = if (sideCalendar) eventCount.coerceIn(1, 2) * 44f * textScale + 16f else 86f * textScale + 16f
             val clock = when (clockStyle) {
-                ClockStyle.RING -> fit.ring.value
+                ClockStyle.RING -> fit.ring.value + alarmLine
                 ClockStyle.SPLIT -> maxOf(splitClock, splitSide)
-                ClockStyle.PLAIN -> 100f * textScale
+                ClockStyle.PLAIN -> 100f * textScale + alarmLine
             }
             val noticeLines = if (notices > 0) 14f + notices * (19f * textScale + 12f) else 0f
             val shownEvents = fit.maxEvents.coerceAtMost(eventCount).coerceAtLeast(1)
@@ -379,7 +391,10 @@ fun HomeScreen(
             // The split clock is a header: it sits near the top. The ring floats lower, as a centrepiece.
             Spacer(Modifier.weight(if (split) 0.35f else 0.9f))
 
-            val clockTap: () -> Unit = { performClockTap(context, settings.clockTap, apps, onLaunch) { onOpenReview(null) } }
+            // The calendar app of the user's choice (issues 17, 34), through the same gate as any app; else the phone's own.
+            val openCalendar: () -> Unit = { apps.firstOrNull { it.key == settings.calendarApp }?.let(onLaunch) ?: openCalendarApp(context) }
+            val clockTap: () -> Unit = { performClockTap(context, settings.clockTap, apps, onLaunch, openCalendar) { onOpenReview(null) } }
+            val openAlarmList: () -> Unit = { openAlarms(context) }
             val openScreenTime: () -> Unit = {
                 Graph.state.did(Tip.SCREEN_TIME)
                 if (usageAccess) onOpenReview(null) else Perms.openUsageAccess(context)
@@ -392,6 +407,8 @@ fun HomeScreen(
                     onTap = clockTap,
                     onLongPress = { Graph.state.did(Tip.CLOCK); choosingClockTap = true },
                     highlight = tip == Tip.CLOCK,
+                    // Flush with the date above it: the half is narrow, and its text ends at the line.
+                    clockExtra = if (alarm == null) null else { { AlarmLine(alarm, 12.sp, openAlarmList, sidePadding = 0.dp) } },
                 ) {
                     if (sideCalendar) {
                         SplitCalendar(
@@ -399,7 +416,7 @@ fun HomeScreen(
                             events = events,
                             hasAccess = calendarAccess,
                             use24h = use24h,
-                            onClick = { openCalendarApp(context) },
+                            onClick = openCalendar,
                             onLongPress = { choosingSplitSide = true },
                             onRequestAccess = { askCalendar.launch(Manifest.permission.READ_CALENDAR) },
                         )
@@ -416,6 +433,8 @@ fun HomeScreen(
                     onLongPress = { Graph.state.did(Tip.CLOCK); choosingClockTap = true },
                     modifier = (if (clockStyle == ClockStyle.RING) Modifier.align(Alignment.CenterHorizontally) else Modifier).tipTarget(tip == Tip.CLOCK, c.fg),
                 )
+                // Under the ring, not in it: inside, the circle has no room left for a fourth line.
+                alarm?.let { AlarmLine(it, 14.sp, openAlarmList, if (clockStyle == ClockStyle.RING) Modifier.align(Alignment.CenterHorizontally) else Modifier) }
             }
 
             if (screenTimeBelow) {
@@ -462,10 +481,13 @@ fun HomeScreen(
                     events = events,
                     hasAccess = calendarAccess,
                     use24h = use24h,
-                    onClick = { openCalendarApp(context) },
+                    onClick = openCalendar,
+                    // Nothing else used this long-press: it chooses the app a tap opens, as on music and note.
+                    onLongPress = { Graph.state.did(Tip.SECTION_APPS); choosingCalendarApp = true },
                     onRequestAccess = { askCalendar.launch(Manifest.permission.READ_CALENDAR) },
+                    modifier = Modifier.tipTarget(tip == Tip.SECTION_APPS, c.fg),
                     maxEvents = fit.maxEvents,
-                    calendarName = shownCalendar?.shortName,
+                    calendarName = calendarsLabel(shownCalendars),
                     showWeekStrip = settings.showWeekStrip,
                 )
             }
@@ -490,6 +512,8 @@ fun HomeScreen(
                     // One page of the app, if a link to it was given; the app itself otherwise.
                     onOpenApp = { noteApp?.let { app -> if (settings.noteLink.isBlank() || !openLink(context, settings.noteLink, app.packageName)) onLaunch(app) } },
                     onLongClick = { Graph.state.did(Tip.SECTION_APPS); noteMenu = true },
+                    // A checklist line: ticked or opened and saved at once, no editor.
+                    onToggle = { line -> Graph.settings.update { it.copy(note = toggleNoteLine(it.note, line)) } },
                     modifier = Modifier.tipTarget(tip == Tip.SECTION_APPS, c.fg),
                 )
             }
@@ -681,6 +705,13 @@ fun HomeScreen(
             },
         )
     }
+    if (choosingCalendarApp) {
+        CalendarAppPicker(
+            apps = visibleApps,
+            subtitle = "Opens when you tap the calendar. Long-press the section to change it.",
+            onDismiss = { choosingCalendarApp = false },
+        )
+    }
     if (choosingNoteApp) {
         AppPickerDialog(
             title = "Notes app",
@@ -721,6 +752,7 @@ fun HomeScreen(
             title = "Note",
             initial = settings.note,
             placeholder = "Write something",
+            subtitle = "Start a line with [ ] for a checklist.",
             onDismiss = { editingNote = false },
             multiline = true,
         ) { text ->
@@ -887,6 +919,7 @@ private fun openLink(context: Context, link: String, packageName: String): Boole
 /** True while a fast app is lifted. The pager and the web-search swipe stand still meanwhile: a drag is up or down only. */
 internal val homeDragging = mutableStateOf(false)
 
+/** The phone's own calendar app, when no other was chosen ([Settings.calendarApp] = ""). */
 private fun openCalendarApp(context: Context) {
     Perms.start(
         context,
@@ -912,13 +945,12 @@ private fun performClockTap(
     spec: String,
     apps: List<AppEntry>,
     onLaunch: (AppEntry) -> Unit,
+    onOpenCalendar: () -> Unit,
     onOpenScreenTime: () -> Unit,
 ) {
     when (spec) {
-        TAP_ALARMS -> if (!Perms.start(context, Intent(AlarmClock.ACTION_SHOW_ALARMS), options = launchOptions(context))) {
-            Toast.makeText(context, "Could not open alarms", Toast.LENGTH_SHORT).show()
-        }
-        TAP_CALENDAR -> openCalendarApp(context)
+        TAP_ALARMS -> openAlarms(context)
+        TAP_CALENDAR -> onOpenCalendar()
         TAP_SCREEN_TIME -> onOpenScreenTime()
         TAP_BATTERY -> Perms.start(
             context,
@@ -928,6 +960,13 @@ private fun performClockTap(
         )
         TAP_NOTHING -> Unit
         else -> apps.firstOrNull { it.key == spec }?.let(onLaunch)
+    }
+}
+
+/** The clock app's list of alarms: what a tap on the clock opens by default, and a tap on the next alarm. */
+private fun openAlarms(context: Context) {
+    if (!Perms.start(context, Intent(AlarmClock.ACTION_SHOW_ALARMS), options = launchOptions(context))) {
+        Toast.makeText(context, "Could not open alarms", Toast.LENGTH_SHORT).show()
     }
 }
 

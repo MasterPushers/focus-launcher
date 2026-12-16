@@ -121,7 +121,7 @@ class ShortcutRepository(
                     return@synchronized
                 }
                 val users = try {
-                    launcherApps.profiles.ifEmpty { listOf(myUser) }
+                    shortcutProfiles(launcherApps.profiles.ifEmpty { listOf(myUser) }) { kindOf(it) }
                 } catch (_: Exception) {
                     listOf(myUser)
                 }
@@ -191,7 +191,8 @@ class ShortcutRepository(
      * home. Blocking (Android is asked): call it off the main thread.
      */
     fun forMenu(app: AppEntry): List<AppEntry> {
-        if (isShortcutKey(app.key)) return emptyList()
+        // A private-space app's menu only opens, looks up or uninstalls it (see AppMenu).
+        if (isShortcutKey(app.key) || app.isPrivate) return emptyList()
         val found = try {
             if (!launcherApps.hasShortcutHostPermission()) return emptyList()
             val query = ShortcutQuery()
@@ -217,6 +218,7 @@ class ShortcutRepository(
         known[key]?.let { return it.entry }
         val parts = parseShortcutKey(key) ?: return null
         val user = userManager.getUserForSerialNumber(parts.serial) ?: return null
+        if (kindOf(user) == ProfileKind.PRIVATE) return null
         val label = apps().labelForPackage(parts.packageName)
         return AppEntry(
             key = key,
@@ -245,6 +247,13 @@ class ShortcutRepository(
             false
         }
     }
+
+    /**
+     * The kind of profile [user] is. Shortcuts of the private space are never read, pinned or
+     * listed: its apps stay inside the drawer's Private tab (issue 15).
+     */
+    fun kindOf(user: UserHandle): ProfileKind =
+        if (user == myUser) ProfileKind.PERSONAL else runCatching { launcherApps.kindOf(user) }.getOrDefault(ProfileKind.WORK)
 
     /** A work profile switched off, or a private space locked: nothing in it can be opened. */
     private fun isPaused(user: UserHandle): Boolean = try {

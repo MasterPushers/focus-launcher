@@ -262,12 +262,12 @@ fun WorkBadge(modifier: Modifier = Modifier, side: Dp = 14.dp, color: Color = Lo
     }
 }
 
-/** A text tab: inverted when selected. Review (Today / Week) and the drawer (Personal / Work). */
+/** A text tab: inverted when selected. Review (Today / Week) and the drawer (Personal / Work / Private). */
 @Composable
-fun TabChip(text: String, selected: Boolean, onClick: () -> Unit) {
+fun TabChip(text: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val c = LocalFocusColors.current
     Box(
-        Modifier
+        modifier
             .then(if (selected) Modifier.background(c.fg) else Modifier)
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 8.dp),

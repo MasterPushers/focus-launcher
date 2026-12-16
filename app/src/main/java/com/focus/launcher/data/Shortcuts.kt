@@ -107,3 +107,10 @@ fun <T> mergeSorted(a: List<T>, b: List<T>, order: Comparator<in T>): List<T> {
     while (j < b.size) out += b[j++]
     return out
 }
+
+/**
+ * The profiles whose pinned shortcuts Focus lists: every one but the private space, whose apps
+ * stay inside the drawer's Private tab.
+ */
+internal fun <T> shortcutProfiles(users: List<T>, kindOf: (T) -> ProfileKind): List<T> =
+    users.filter { kindOf(it) != ProfileKind.PRIVATE }

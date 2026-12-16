@@ -12,4 +12,9 @@ object TestTags {
     const val WALL = "wall"
     const val VISIT_CARD = "visit_card"
     const val PIN_CARD = "pin_card"
+
+    /** The drawer's Private tab (Android 15's private space), its "Unlock" and its "Lock". */
+    const val PRIVATE_TAB = "private_tab"
+    const val PRIVATE_UNLOCK = "private_unlock"
+    const val PRIVATE_LOCK = "private_lock"
 }

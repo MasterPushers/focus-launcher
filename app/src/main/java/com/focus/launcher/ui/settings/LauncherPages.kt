@@ -26,6 +26,9 @@ import com.focus.launcher.data.AppEntry
 import com.focus.launcher.data.CALENDAR_ALL
 import com.focus.launcher.data.CalendarInfo
 import com.focus.launcher.data.CalendarRepository
+import com.focus.launcher.data.allCalendars
+import com.focus.launcher.data.calendarsLabel
+import com.focus.launcher.data.withCalendars
 import com.focus.launcher.data.ClockStyle
 import com.focus.launcher.data.FontChoice
 import com.focus.launcher.data.HomeAlign
@@ -49,7 +52,9 @@ import com.focus.launcher.ui.components.MenuRow
 import com.focus.launcher.ui.components.SettingRow
 import com.focus.launcher.ui.components.T
 import com.focus.launcher.ui.components.ToggleRow
+import com.focus.launcher.ui.home.CalendarAppPicker
 import com.focus.launcher.ui.home.ClockTapDialog
+import com.focus.launcher.ui.home.calendarAppLabel
 import com.focus.launcher.ui.home.clockTapLabel
 import com.focus.launcher.ui.home.shortcutLabel
 import com.focus.launcher.ui.launchApp
@@ -60,7 +65,7 @@ private fun update(transform: (Settings) -> Settings) = Graph.settings.update(tr
 
 // ---- Home screen -----------------------------------------------------------------------------
 
-private enum class HomeDialog { NONE, CLOCK, SPLIT_SIDE, RING, TAP, TIME_FORMAT, ALIGN, LEFT, RIGHT, CALENDAR, MUSIC_APP, NOTE_APP }
+private enum class HomeDialog { NONE, CLOCK, SPLIT_SIDE, RING, TAP, TIME_FORMAT, ALIGN, LEFT, RIGHT, CALENDAR, CALENDAR_APP, MUSIC_APP, NOTE_APP }
 
 @Composable
 internal fun HomePage(settings: Settings, apps: List<AppEntry>, onBack: () -> Unit, go: (String) -> Unit) {
@@ -72,12 +77,12 @@ internal fun HomePage(settings: Settings, apps: List<AppEntry>, onBack: () -> Un
     var calendarGrants by remember { mutableIntStateOf(0) }
     val askCalendar = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { calendarGrants++ }
     var calendars by remember { mutableStateOf(emptyList<CalendarInfo>()) }
-    var shownCalendar by remember { mutableStateOf<CalendarInfo?>(null) }
+    var shownCalendars by remember { mutableStateOf<List<CalendarInfo>?>(null) }
     var calendarCounts by remember { mutableStateOf(emptyMap<String, Int>()) }
-    LaunchedEffect(settings.showCalendar, settings.calendarKey, calendarGrants) {
+    LaunchedEffect(settings.showCalendar, settings.calendarKeys, calendarGrants) {
         calendars = CalendarRepository.calendars(context)
         calendarCounts = CalendarRepository.upcomingCounts(context, calendars)
-        shownCalendar = CalendarRepository.choose(context, settings.calendarKey, calendars)
+        shownCalendars = CalendarRepository.choose(context, settings.calendarKeys, calendars)
     }
     // A Work profile exists, yet none of its calendars came through: the organisation says no.
     val workBlocked = remember(calendars) { CalendarRepository.hasWorkProfile(context) && calendars.none { it.work } }
@@ -119,6 +124,10 @@ internal fun HomePage(settings: Settings, apps: List<AppEntry>, onBack: () -> Un
         SettingRow("Tap on the clock", subtitle = "Opens an app of your choice, or alarms, calendar, screen time. Long-pressing the clock gets you here too.", value = clockTapLabel(settings.clockTap, apps), onClick = { dialog = HomeDialog.TAP })
         SettingRow("Time format", value = settings.timeFormat.label, onClick = { dialog = HomeDialog.TIME_FORMAT })
         ToggleRow("Show the date", settings.showDate) { v -> update { it.copy(showDate = v) } }
+        ToggleRow(
+            "Show the next alarm", settings.showNextAlarm,
+            subtitle = "One small line under the clock with the time of your next alarm. A tap opens your alarms.",
+        ) { v -> update { it.copy(showNextAlarm = v) } }
 
         Section("Sections")
         ToggleRow(
@@ -127,15 +136,15 @@ internal fun HomePage(settings: Settings, apps: List<AppEntry>, onBack: () -> Un
         ) { v -> update { it.copy(showScreenTime = v) } }
         ToggleRow(
             "Calendar", settings.showCalendar,
-            subtitle = "Your next events, from one calendar. Emoji in titles are left out.",
+            subtitle = "Your next events, from one calendar or a few. Emoji in titles are left out.",
         ) { v ->
             update { it.copy(showCalendar = v) }
             if (v && !CalendarRepository.hasAccess(context)) askCalendar.launch(Manifest.permission.READ_CALENDAR)
         }
         SettingRow(
-            "Calendar to show",
-            subtitle = "Only one is shown at a time. Search the list to find the one you want.",
-            value = if (settings.calendarKey == CALENDAR_ALL) "All" else shownCalendar?.shortName ?: "None found",
+            if (settings.calendarKeys.size > 1) "Calendars to show" else "Calendar to show",
+            subtitle = "One, a few together, or all. Search the list to find the one you want.",
+            value = if (settings.allCalendars) "All" else calendarsLabel(shownCalendars) ?: "None found",
             enabled = settings.showCalendar && calendars.isNotEmpty(),
             onClick = { dialog = HomeDialog.CALENDAR },
         )
@@ -146,6 +155,14 @@ internal fun HomePage(settings: Settings, apps: List<AppEntry>, onBack: () -> Un
                     "account, it shows up here like any other calendar.",
             )
         }
+        // Also what the clock opens when its tap is set to the calendar, so it stays enabled.
+        val calendarBeside = settings.clockStyle == ClockStyle.SPLIT && settings.splitShows() == SplitSide.CALENDAR
+        SettingRow(
+            "Calendar app",
+            subtitle = "Opens when you tap the calendar." + if (calendarBeside) "" else " Long-pressing the calendar section gets you here too.",
+            value = calendarAppLabel(settings.calendarApp, apps),
+            onClick = { dialog = HomeDialog.CALENDAR_APP },
+        )
         ToggleRow(
             "Week strip", settings.showWeekStrip, enabled = settings.showCalendar,
             subtitle = "Monday to Sunday with today marked, above the events.",
@@ -204,11 +221,12 @@ internal fun HomePage(settings: Settings, apps: List<AppEntry>, onBack: () -> Un
         HomeDialog.CALENDAR -> CalendarPickerDialog(
             calendars = calendars,
             upcomingCounts = calendarCounts,
-            selectedKey = if (settings.calendarKey == CALENDAR_ALL) CALENDAR_ALL else shownCalendar?.key,
+            selected = if (settings.allCalendars) listOf(CALENDAR_ALL) else shownCalendars?.map { it.key }.orEmpty(),
             workProfileBlocked = workBlocked,
             onDismiss = close,
-            onPick = { key -> update { it.copy(calendarKey = key) } },
+            onPick = { keys -> update { it.withCalendars(keys) } },
         )
+        HomeDialog.CALENDAR_APP -> CalendarAppPicker(apps = apps.filter { it.key !in settings.hidden }, subtitle = null, onDismiss = close)
         HomeDialog.TIME_FORMAT -> ChoiceDialog("Time format", TimeFormat.entries.map { it to it.label }, settings.timeFormat, close) { v -> update { it.copy(timeFormat = v) } }
         HomeDialog.ALIGN -> ChoiceDialog("Alignment", HomeAlign.entries.map { it to it.label }, settings.homeAlign, close) { v -> update { it.copy(homeAlign = v) } }
         HomeDialog.MUSIC_APP -> MusicAppPicker(
@@ -292,8 +310,10 @@ internal fun DrawerPage(settings: Settings, onBack: () -> Unit, go: (String) -> 
         ToggleRow("Open when one app is left", settings.autoLaunch, subtitle = "Launches the app as soon as your search matches only one.") { v -> update { it.copy(autoLaunch = v) } }
 
         Section("List")
+        ToggleRow("Show all apps before typing", settings.showAppsBeforeTyping, subtitle = "Off: only the search bar until you type.") { v -> update { it.copy(showAppsBeforeTyping = v) } }
         ToggleRow("Recently installed", settings.showRecentInstalls, subtitle = "Apps installed in the last 24 hours, at the top.") { v -> update { it.copy(showRecentInstalls = v) } }
         ToggleRow("Show timer progress", settings.showUsageInDrawer, subtitle = "“12m / 30m” next to every app that has a daily limit.") { v -> update { it.copy(showUsageInDrawer = v) } }
+        ToggleRow("Swipe down to close", settings.swipeDownCloses, subtitle = "At the top of the list, swipe down to go back home.") { v -> update { it.copy(swipeDownCloses = v) } }
         SettingRow("Hidden apps", value = settings.hidden.size.toString(), onClick = { go(Routes.HIDDEN) })
     }
 }

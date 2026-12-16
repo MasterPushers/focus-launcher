@@ -8,6 +8,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.focus.launcher.data.ProfileKind
 import com.focus.launcher.data.darkFor
 import com.focus.launcher.data.shortcutLabel
 import com.focus.launcher.ui.drawer.PinShortcutCard
@@ -30,6 +31,12 @@ class PinShortcutActivity : ComponentActivity() {
         val request = pinRequest()
         val info = request?.shortcutInfo
         if (request == null || info == null) {
+            finish()
+            return
+        }
+        // The private space's apps stay inside its tab: nothing of it goes into the app list.
+        if (Graph.shortcuts.kindOf(info.userHandle) == ProfileKind.PRIVATE) {
+            Toast.makeText(this, "Shortcuts from the private space stay in it", Toast.LENGTH_SHORT).show()
             finish()
             return
         }

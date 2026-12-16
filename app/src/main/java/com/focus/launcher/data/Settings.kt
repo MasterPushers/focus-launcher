@@ -70,9 +70,17 @@ data class Settings(
     val showScreenTime: Boolean = true,
     val timeFormat: TimeFormat = TimeFormat.SYSTEM,
     val showDate: Boolean = true,
+    /** The next alarm as one small line under the clock (issue 22). */
+    val showNextAlarm: Boolean = false,
     val showCalendar: Boolean = false,
-    /** [CalendarInfo.key] of the single calendar shown on the home screen, or [CALENDAR_AUTO] / [CALENDAR_ALL]. */
-    val calendarKey: String = CALENDAR_AUTO,
+    /**
+     * The calendars shown on the home screen: one [CalendarInfo.key] (the normal case), several
+     * shown together (issue 47), or [CALENDAR_AUTO] / [CALENDAR_ALL] alone. Set it with
+     * [withCalendars]; how it is stored, readable by older builds too: `CalendarChoice.kt`.
+     */
+    val calendarKeys: List<String> = listOf(CALENDAR_AUTO),
+    /** [AppEntry.key] of the app a tap on the calendar opens (issues 17, 34). "" = the phone's own calendar app, as before. */
+    val calendarApp: String = "",
     /** The Mon-Sun strip with today marked. Off: the ring already carries the date. */
     val showWeekStrip: Boolean = false,
     /** Previous, play or pause, next, and what is playing, as a section of the home screen. */
@@ -102,6 +110,10 @@ data class Settings(
     val autoLaunch: Boolean = false,
     val showRecentInstalls: Boolean = true,
     val showUsageInDrawer: Boolean = true,
+    /** A swipe down that starts with the app list at its top goes back home, as Back does (issue 38). */
+    val swipeDownCloses: Boolean = true,
+    /** The app list shows before anything is typed. Off: the drawer is a bare search bar until then (issue 60). */
+    val showAppsBeforeTyping: Boolean = true,
     val drawerSort: DrawerSort = DrawerSort.ALPHA,
     val hidden: Set<String> = emptySet(),
     val renames: Map<String, String> = emptyMap(),
@@ -174,8 +186,10 @@ data class Settings(
         put("showScreenTime", showScreenTime)
         put("timeFormat", timeFormat.name)
         put("showDate", showDate)
+        put("showNextAlarm", showNextAlarm)
         put("showCalendar", showCalendar)
-        put("calendarKey", calendarKey)
+        putCalendarKeys(calendarKeys)
+        put("calendarApp", calendarApp)
         put("showWeekStrip", showWeekStrip)
         put("showMusic", showMusic)
         put("musicAutoHide", musicAutoHide)
@@ -194,6 +208,8 @@ data class Settings(
         put("autoLaunch", autoLaunch)
         put("showRecentInstalls", showRecentInstalls)
         put("showUsageInDrawer", showUsageInDrawer)
+        put("swipeDownCloses", swipeDownCloses)
+        put("showAppsBeforeTyping", showAppsBeforeTyping)
         put("drawerSort", drawerSort.name)
         put("hidden", JSONArray(hidden.toList()))
         put("renames", JSONObject(renames))
@@ -257,15 +273,10 @@ data class Settings(
                 showScreenTime = o.optBoolean("showScreenTime", d.showScreenTime),
                 timeFormat = enumOr(o.optString("timeFormat"), d.timeFormat),
                 showDate = o.optBoolean("showDate", d.showDate),
+                showNextAlarm = o.optBoolean("showNextAlarm", d.showNextAlarm),
                 showCalendar = o.optBoolean("showCalendar", d.showCalendar),
-                calendarKey = o.optString("calendarKey").ifEmpty {
-                    // Written for a few hours by an earlier build as a bare personal-calendar id.
-                    when (val legacy = o.optLong("calendarId", -1L)) {
-                        -1L -> CALENDAR_AUTO
-                        -2L -> CALENDAR_ALL
-                        else -> "p:$legacy"
-                    }
-                },
+                calendarKeys = calendarKeysFromJson(o),
+                calendarApp = o.optString("calendarApp", d.calendarApp),
                 showWeekStrip = o.optBoolean("showWeekStrip", d.showWeekStrip),
                 showMusic = o.optBoolean("showMusic", d.showMusic),
                 musicAutoHide = o.optBoolean("musicAutoHide", d.musicAutoHide),
@@ -287,6 +298,8 @@ data class Settings(
                 autoLaunch = o.optBoolean("autoLaunch", d.autoLaunch),
                 showRecentInstalls = o.optBoolean("showRecentInstalls", d.showRecentInstalls),
                 showUsageInDrawer = o.optBoolean("showUsageInDrawer", d.showUsageInDrawer),
+                swipeDownCloses = o.optBoolean("swipeDownCloses", d.swipeDownCloses),
+                showAppsBeforeTyping = o.optBoolean("showAppsBeforeTyping", d.showAppsBeforeTyping),
                 drawerSort = enumOr(o.optString("drawerSort"), d.drawerSort),
                 hidden = o.optJSONArray("hidden").strings().toSet(),
                 renames = o.optJSONObject("renames").stringMap(),

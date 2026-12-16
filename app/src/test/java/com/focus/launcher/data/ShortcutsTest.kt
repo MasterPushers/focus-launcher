@@ -104,4 +104,11 @@ class ShortcutsTest {
         assertSame(apps, mergeSorted(apps, emptyList(), order))
         assertEquals(apps, mergeSorted(emptyList(), apps, order))
     }
+
+    @Test
+    fun privateSpaceShortcutsAreNeverListed() {
+        val kinds = mapOf("me" to ProfileKind.PERSONAL, "work" to ProfileKind.WORK, "private" to ProfileKind.PRIVATE)
+        assertEquals(listOf("me", "work"), shortcutProfiles(listOf("me", "work", "private")) { kinds.getValue(it) })
+        assertEquals(listOf("me"), shortcutProfiles(listOf("me", "private")) { kinds.getValue(it) })
+    }
 }
