@@ -49,7 +49,9 @@ import com.focus.launcher.ui.components.MenuRow
 import com.focus.launcher.ui.components.SettingRow
 import com.focus.launcher.ui.components.T
 import com.focus.launcher.ui.components.ToggleRow
+import com.focus.launcher.ui.home.CalendarAppPicker
 import com.focus.launcher.ui.home.ClockTapDialog
+import com.focus.launcher.ui.home.calendarAppLabel
 import com.focus.launcher.ui.home.clockTapLabel
 import com.focus.launcher.ui.home.shortcutLabel
 import com.focus.launcher.ui.launchApp
@@ -60,7 +62,7 @@ private fun update(transform: (Settings) -> Settings) = Graph.settings.update(tr
 
 // ---- Home screen -----------------------------------------------------------------------------
 
-private enum class HomeDialog { NONE, CLOCK, SPLIT_SIDE, RING, TAP, TIME_FORMAT, ALIGN, LEFT, RIGHT, CALENDAR, MUSIC_APP, NOTE_APP }
+private enum class HomeDialog { NONE, CLOCK, SPLIT_SIDE, RING, TAP, TIME_FORMAT, ALIGN, LEFT, RIGHT, CALENDAR, CALENDAR_APP, MUSIC_APP, NOTE_APP }
 
 @Composable
 internal fun HomePage(settings: Settings, apps: List<AppEntry>, onBack: () -> Unit, go: (String) -> Unit) {
@@ -146,6 +148,14 @@ internal fun HomePage(settings: Settings, apps: List<AppEntry>, onBack: () -> Un
                     "account, it shows up here like any other calendar.",
             )
         }
+        // Also what the clock opens when its tap is set to the calendar, so it stays enabled.
+        val calendarBeside = settings.clockStyle == ClockStyle.SPLIT && settings.splitShows() == SplitSide.CALENDAR
+        SettingRow(
+            "Calendar app",
+            subtitle = "Opens when you tap the calendar." + if (calendarBeside) "" else " Long-pressing the calendar section gets you here too.",
+            value = calendarAppLabel(settings.calendarApp, apps),
+            onClick = { dialog = HomeDialog.CALENDAR_APP },
+        )
         ToggleRow(
             "Week strip", settings.showWeekStrip, enabled = settings.showCalendar,
             subtitle = "Monday to Sunday with today marked, above the events.",
@@ -209,6 +219,7 @@ internal fun HomePage(settings: Settings, apps: List<AppEntry>, onBack: () -> Un
             onDismiss = close,
             onPick = { key -> update { it.copy(calendarKey = key) } },
         )
+        HomeDialog.CALENDAR_APP -> CalendarAppPicker(apps = apps.filter { it.key !in settings.hidden }, subtitle = null, onDismiss = close)
         HomeDialog.TIME_FORMAT -> ChoiceDialog("Time format", TimeFormat.entries.map { it to it.label }, settings.timeFormat, close) { v -> update { it.copy(timeFormat = v) } }
         HomeDialog.ALIGN -> ChoiceDialog("Alignment", HomeAlign.entries.map { it to it.label }, settings.homeAlign, close) { v -> update { it.copy(homeAlign = v) } }
         HomeDialog.MUSIC_APP -> MusicAppPicker(

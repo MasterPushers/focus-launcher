@@ -23,8 +23,8 @@ enum class Tip(val gesture: String, val result: String) {
     FAST_APPS("Hold a fast app", "drag to reorder"),
     CORNERS("Long-press a bottom corner", "change it"),
     SECTIONS("Tap here", "add calendar, music, note"),
-    /** Only shown while one of the two sections is on; see `HomeScreen`. */
-    SECTION_APPS("Long-press music or note", "pick its app"),
+    /** Only shown while the calendar under the clock, music or note is on; see `HomeScreen`. */
+    SECTION_APPS("Long-press a section", "pick its app"),
     SETTINGS("Long-press empty space", "settings"),
     // Last on purpose: it turns the screen off, which would cut any tip after it short.
     DOUBLE_TAP("Double tap empty space", "lock"),

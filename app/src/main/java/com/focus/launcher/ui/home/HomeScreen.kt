@@ -204,14 +204,17 @@ fun HomeScreen(
     // One-time how-tos: gone once their job is done (issues 19 and 60).
     val appsFound by Graph.state.appsFound.collectAsStateWithLifecycle()
     val noteWritten by Graph.state.noteWritten.collectAsStateWithLifecycle()
-    // A tip about something that is not on the screen teaches nothing: pass over it.
-    LaunchedEffect(tip, settings.showMusic, settings.showNote, settings.showShortcuts, settings.favorites.size, settings.showScreenTime) {
-        val absent = (tip == Tip.SECTION_APPS && !settings.showMusic && !settings.showNote) || (tip == Tip.CORNERS && !settings.showShortcuts) ||
+    // A tip about something that is not on the screen teaches nothing: pass over it. The calendar
+    // counts as a section only below the clock; beside it, its long-press chooses that side.
+    val calendarBelow = settings.showCalendar && !(settings.clockStyle == ClockStyle.SPLIT && settings.splitShows() == SplitSide.CALENDAR)
+    LaunchedEffect(tip, settings.showMusic, settings.showNote, calendarBelow, settings.showShortcuts, settings.favorites.size, settings.showScreenTime) {
+        val absent = (tip == Tip.SECTION_APPS && !settings.showMusic && !settings.showNote && !calendarBelow) || (tip == Tip.CORNERS && !settings.showShortcuts) ||
             (tip == Tip.FAST_APPS && settings.favorites.size < 2) || (tip == Tip.SCREEN_TIME && !settings.showScreenTime)
         if (absent) Graph.state.nextTip()
     }
     var editingNote by remember { mutableStateOf(false) }
     var choosingMusicApp by remember { mutableStateOf(false) }
+    var choosingCalendarApp by remember { mutableStateOf(false) }
     var choosingNoteApp by remember { mutableStateOf(false) }
     var noteMenu by remember { mutableStateOf(false) }
     var editingNoteLink by remember { mutableStateOf(false) }
@@ -379,7 +382,9 @@ fun HomeScreen(
             // The split clock is a header: it sits near the top. The ring floats lower, as a centrepiece.
             Spacer(Modifier.weight(if (split) 0.35f else 0.9f))
 
-            val clockTap: () -> Unit = { performClockTap(context, settings.clockTap, apps, onLaunch) { onOpenReview(null) } }
+            // The calendar app of the user's choice (issues 17, 34), through the same gate as any app; else the phone's own.
+            val openCalendar: () -> Unit = { apps.firstOrNull { it.key == settings.calendarApp }?.let(onLaunch) ?: openCalendarApp(context) }
+            val clockTap: () -> Unit = { performClockTap(context, settings.clockTap, apps, onLaunch, openCalendar) { onOpenReview(null) } }
             val openScreenTime: () -> Unit = {
                 Graph.state.did(Tip.SCREEN_TIME)
                 if (usageAccess) onOpenReview(null) else Perms.openUsageAccess(context)
@@ -399,7 +404,7 @@ fun HomeScreen(
                             events = events,
                             hasAccess = calendarAccess,
                             use24h = use24h,
-                            onClick = { openCalendarApp(context) },
+                            onClick = openCalendar,
                             onLongPress = { choosingSplitSide = true },
                             onRequestAccess = { askCalendar.launch(Manifest.permission.READ_CALENDAR) },
                         )
@@ -462,8 +467,11 @@ fun HomeScreen(
                     events = events,
                     hasAccess = calendarAccess,
                     use24h = use24h,
-                    onClick = { openCalendarApp(context) },
+                    onClick = openCalendar,
+                    // Nothing else used this long-press: it chooses the app a tap opens, as on music and note.
+                    onLongPress = { Graph.state.did(Tip.SECTION_APPS); choosingCalendarApp = true },
                     onRequestAccess = { askCalendar.launch(Manifest.permission.READ_CALENDAR) },
+                    modifier = Modifier.tipTarget(tip == Tip.SECTION_APPS, c.fg),
                     maxEvents = fit.maxEvents,
                     calendarName = shownCalendar?.shortName,
                     showWeekStrip = settings.showWeekStrip,
@@ -681,6 +689,13 @@ fun HomeScreen(
             },
         )
     }
+    if (choosingCalendarApp) {
+        CalendarAppPicker(
+            apps = visibleApps,
+            subtitle = "Opens when you tap the calendar. Long-press the section to change it.",
+            onDismiss = { choosingCalendarApp = false },
+        )
+    }
     if (choosingNoteApp) {
         AppPickerDialog(
             title = "Notes app",
@@ -887,6 +902,7 @@ private fun openLink(context: Context, link: String, packageName: String): Boole
 /** True while a fast app is lifted. The pager and the web-search swipe stand still meanwhile: a drag is up or down only. */
 internal val homeDragging = mutableStateOf(false)
 
+/** The phone's own calendar app, when no other was chosen ([Settings.calendarApp] = ""). */
 private fun openCalendarApp(context: Context) {
     Perms.start(
         context,
@@ -912,13 +928,14 @@ private fun performClockTap(
     spec: String,
     apps: List<AppEntry>,
     onLaunch: (AppEntry) -> Unit,
+    onOpenCalendar: () -> Unit,
     onOpenScreenTime: () -> Unit,
 ) {
     when (spec) {
         TAP_ALARMS -> if (!Perms.start(context, Intent(AlarmClock.ACTION_SHOW_ALARMS), options = launchOptions(context))) {
             Toast.makeText(context, "Could not open alarms", Toast.LENGTH_SHORT).show()
         }
-        TAP_CALENDAR -> openCalendarApp(context)
+        TAP_CALENDAR -> onOpenCalendar()
         TAP_SCREEN_TIME -> onOpenScreenTime()
         TAP_BATTERY -> Perms.start(
             context,
