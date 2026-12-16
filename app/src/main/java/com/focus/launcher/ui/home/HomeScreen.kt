@@ -93,6 +93,7 @@ import com.focus.launcher.data.folderIdOf
 import com.focus.launcher.data.CalEvent
 import com.focus.launcher.data.CalendarInfo
 import com.focus.launcher.data.CalendarRepository
+import com.focus.launcher.data.calendarsLabel
 import com.focus.launcher.data.ClockStyle
 import com.focus.launcher.data.DayUsage
 import com.focus.launcher.data.FontChoice
@@ -162,13 +163,13 @@ fun HomeScreen(
     var calendarAccess by remember { mutableStateOf(CalendarRepository.hasAccess(context)) }
     var events by remember { mutableStateOf(emptyList<CalEvent>()) }
     val askCalendar = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { calendarAccess = it }
-    var shownCalendar by remember { mutableStateOf<CalendarInfo?>(null) }
-    LaunchedEffect(settings.showCalendar, settings.calendarKey, resumeCount, calendarAccess) {
+    var shownCalendars by remember { mutableStateOf<List<CalendarInfo>?>(null) }
+    LaunchedEffect(settings.showCalendar, settings.calendarKeys, resumeCount, calendarAccess) {
         if (settings.showCalendar) {
             calendarAccess = CalendarRepository.hasAccess(context)
-            // Exactly one calendar is shown: the chosen one, else the main one with events coming up.
-            val agenda = CalendarRepository.agenda(context, settings.calendarKey)
-            shownCalendar = agenda.calendar
+            // The chosen calendar (or the few chosen together), else the main one with events coming up.
+            val agenda = CalendarRepository.agenda(context, settings.calendarKeys)
+            shownCalendars = agenda.calendars
             events = agenda.events
         }
     }
@@ -473,7 +474,7 @@ fun HomeScreen(
                     onRequestAccess = { askCalendar.launch(Manifest.permission.READ_CALENDAR) },
                     modifier = Modifier.tipTarget(tip == Tip.SECTION_APPS, c.fg),
                     maxEvents = fit.maxEvents,
-                    calendarName = shownCalendar?.shortName,
+                    calendarName = calendarsLabel(shownCalendars),
                     showWeekStrip = settings.showWeekStrip,
                 )
             }

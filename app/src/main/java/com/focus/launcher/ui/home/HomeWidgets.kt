@@ -854,7 +854,7 @@ private fun openPlayer(context: Context, controller: MediaController) {
 }
 
 /**
- * A short agenda from one calendar: the next few events, as text. The Mon-Sun strip with today
+ * A short agenda from one calendar (or a few, issue 47): the next few events, as text. The Mon-Sun strip with today
  * marked is optional and off by default, since the clock above already carries the date.
  * A tap opens the calendar app, a long-press chooses which one (issues 17, 34).
  */

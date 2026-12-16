@@ -26,6 +26,9 @@ import com.focus.launcher.data.AppEntry
 import com.focus.launcher.data.CALENDAR_ALL
 import com.focus.launcher.data.CalendarInfo
 import com.focus.launcher.data.CalendarRepository
+import com.focus.launcher.data.allCalendars
+import com.focus.launcher.data.calendarsLabel
+import com.focus.launcher.data.withCalendars
 import com.focus.launcher.data.ClockStyle
 import com.focus.launcher.data.FontChoice
 import com.focus.launcher.data.HomeAlign
@@ -74,12 +77,12 @@ internal fun HomePage(settings: Settings, apps: List<AppEntry>, onBack: () -> Un
     var calendarGrants by remember { mutableIntStateOf(0) }
     val askCalendar = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { calendarGrants++ }
     var calendars by remember { mutableStateOf(emptyList<CalendarInfo>()) }
-    var shownCalendar by remember { mutableStateOf<CalendarInfo?>(null) }
+    var shownCalendars by remember { mutableStateOf<List<CalendarInfo>?>(null) }
     var calendarCounts by remember { mutableStateOf(emptyMap<String, Int>()) }
-    LaunchedEffect(settings.showCalendar, settings.calendarKey, calendarGrants) {
+    LaunchedEffect(settings.showCalendar, settings.calendarKeys, calendarGrants) {
         calendars = CalendarRepository.calendars(context)
         calendarCounts = CalendarRepository.upcomingCounts(context, calendars)
-        shownCalendar = CalendarRepository.choose(context, settings.calendarKey, calendars)
+        shownCalendars = CalendarRepository.choose(context, settings.calendarKeys, calendars)
     }
     // A Work profile exists, yet none of its calendars came through: the organisation says no.
     val workBlocked = remember(calendars) { CalendarRepository.hasWorkProfile(context) && calendars.none { it.work } }
@@ -129,15 +132,15 @@ internal fun HomePage(settings: Settings, apps: List<AppEntry>, onBack: () -> Un
         ) { v -> update { it.copy(showScreenTime = v) } }
         ToggleRow(
             "Calendar", settings.showCalendar,
-            subtitle = "Your next events, from one calendar. Emoji in titles are left out.",
+            subtitle = "Your next events, from one calendar or a few. Emoji in titles are left out.",
         ) { v ->
             update { it.copy(showCalendar = v) }
             if (v && !CalendarRepository.hasAccess(context)) askCalendar.launch(Manifest.permission.READ_CALENDAR)
         }
         SettingRow(
-            "Calendar to show",
-            subtitle = "Only one is shown at a time. Search the list to find the one you want.",
-            value = if (settings.calendarKey == CALENDAR_ALL) "All" else shownCalendar?.shortName ?: "None found",
+            if (settings.calendarKeys.size > 1) "Calendars to show" else "Calendar to show",
+            subtitle = "One, a few together, or all. Search the list to find the one you want.",
+            value = if (settings.allCalendars) "All" else calendarsLabel(shownCalendars) ?: "None found",
             enabled = settings.showCalendar && calendars.isNotEmpty(),
             onClick = { dialog = HomeDialog.CALENDAR },
         )
@@ -214,10 +217,10 @@ internal fun HomePage(settings: Settings, apps: List<AppEntry>, onBack: () -> Un
         HomeDialog.CALENDAR -> CalendarPickerDialog(
             calendars = calendars,
             upcomingCounts = calendarCounts,
-            selectedKey = if (settings.calendarKey == CALENDAR_ALL) CALENDAR_ALL else shownCalendar?.key,
+            selected = if (settings.allCalendars) listOf(CALENDAR_ALL) else shownCalendars?.map { it.key }.orEmpty(),
             workProfileBlocked = workBlocked,
             onDismiss = close,
-            onPick = { key -> update { it.copy(calendarKey = key) } },
+            onPick = { keys -> update { it.withCalendars(keys) } },
         )
         HomeDialog.CALENDAR_APP -> CalendarAppPicker(apps = apps.filter { it.key !in settings.hidden }, subtitle = null, onDismiss = close)
         HomeDialog.TIME_FORMAT -> ChoiceDialog("Time format", TimeFormat.entries.map { it to it.label }, settings.timeFormat, close) { v -> update { it.copy(timeFormat = v) } }

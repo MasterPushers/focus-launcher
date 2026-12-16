@@ -71,8 +71,12 @@ data class Settings(
     val timeFormat: TimeFormat = TimeFormat.SYSTEM,
     val showDate: Boolean = true,
     val showCalendar: Boolean = false,
-    /** [CalendarInfo.key] of the single calendar shown on the home screen, or [CALENDAR_AUTO] / [CALENDAR_ALL]. */
-    val calendarKey: String = CALENDAR_AUTO,
+    /**
+     * The calendars shown on the home screen: one [CalendarInfo.key] (the normal case), several
+     * shown together (issue 47), or [CALENDAR_AUTO] / [CALENDAR_ALL] alone. Set it with
+     * [withCalendars]; how it is stored, readable by older builds too: `CalendarChoice.kt`.
+     */
+    val calendarKeys: List<String> = listOf(CALENDAR_AUTO),
     /** [AppEntry.key] of the app a tap on the calendar opens (issues 17, 34). "" = the phone's own calendar app, as before. */
     val calendarApp: String = "",
     /** The Mon-Sun strip with today marked. Off: the ring already carries the date. */
@@ -177,7 +181,7 @@ data class Settings(
         put("timeFormat", timeFormat.name)
         put("showDate", showDate)
         put("showCalendar", showCalendar)
-        put("calendarKey", calendarKey)
+        putCalendarKeys(calendarKeys)
         put("calendarApp", calendarApp)
         put("showWeekStrip", showWeekStrip)
         put("showMusic", showMusic)
@@ -261,14 +265,7 @@ data class Settings(
                 timeFormat = enumOr(o.optString("timeFormat"), d.timeFormat),
                 showDate = o.optBoolean("showDate", d.showDate),
                 showCalendar = o.optBoolean("showCalendar", d.showCalendar),
-                calendarKey = o.optString("calendarKey").ifEmpty {
-                    // Written for a few hours by an earlier build as a bare personal-calendar id.
-                    when (val legacy = o.optLong("calendarId", -1L)) {
-                        -1L -> CALENDAR_AUTO
-                        -2L -> CALENDAR_ALL
-                        else -> "p:$legacy"
-                    }
-                },
+                calendarKeys = calendarKeysFromJson(o),
                 calendarApp = o.optString("calendarApp", d.calendarApp),
                 showWeekStrip = o.optBoolean("showWeekStrip", d.showWeekStrip),
                 showMusic = o.optBoolean("showMusic", d.showMusic),
