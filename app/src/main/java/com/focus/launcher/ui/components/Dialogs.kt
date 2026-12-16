@@ -1,5 +1,6 @@
 package com.focus.launcher.ui.components
 
+import android.view.WindowManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,11 +29,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -43,8 +48,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import com.focus.launcher.data.AppEntry
 import com.focus.launcher.ui.theme.LocalFocusColors
+import kotlinx.coroutines.flow.first
 
 /** Bordered black (or white) panel in the middle of the screen. Every popup in the app is one. */
 @Composable
@@ -200,6 +207,7 @@ fun TextInputDialog(
     }
     val dismissRequest = { if (askBeforeDiscarding && value.text.trim() != initial.trim()) askingToKeep = true else onDismiss() }
     FocusDialog(dismissRequest, title, subtitle) {
+        KeyboardUpWhenShown(focus)
         UnderlinedField(
             value = value,
             onValueChange = { next -> value = if (numeric) next.copy(text = next.text.filter(Char::isDigit).take(4)) else next },
@@ -223,7 +231,29 @@ fun TextInputDialog(
             DialogButtons(onDismiss, confirmLabel, cancelLabel = "Discard", onConfirm = submit)
         }
     }
-    LaunchedEffect(Unit) { focus.requestFocus() }
+}
+
+/**
+ * Puts the cursor in the field and the keyboard up as soon as the dialog can take them. Called
+ * inside the dialog's content, where the window is the dialog's own. Asking for focus before that
+ * window has focus is quietly ignored by some keyboards and phones (issue 61: the note box opened
+ * without a keyboard), so it waits for window focus, then asks the keyboard too; the window is also
+ * told to show the keyboard whenever it gains focus with the field focused.
+ */
+@Composable
+private fun KeyboardUpWhenShown(focus: FocusRequester) {
+    val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+    val windowInfo = LocalWindowInfo.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) {
+        window?.let {
+            val adjust = it.attributes.softInputMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST
+            it.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE or adjust)
+        }
+        snapshotFlow { windowInfo.isWindowFocused }.first { it }
+        focus.requestFocus()
+        keyboard?.show()
+    }
 }
 
 /** Text field: just text, a cursor and a line under it. One line unless told otherwise. */

@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.focus.launcher.Graph
+import com.focus.launcher.data.needsUsageAccess
 import com.focus.launcher.ui.components.SettingRow
 import com.focus.launcher.ui.components.T
 import com.focus.launcher.ui.theme.LocalFocusColors
@@ -68,10 +69,16 @@ internal fun SetupPage(status: SetupStatus, onBack: () -> Unit, refresh: () -> U
                 }
             },
         )
+        // Switched off everywhere it is used, it is not asked for (issue 69).
+        val needsUsage = Graph.settings.flow.collectAsStateWithLifecycle().value.needsUsageAccess()
         SettingRow(
             "2 · Usage access",
-            subtitle = "Lets Focus measure screen time: the day bar, app timers and the weekly review all depend on it.",
-            value = if (status.usageAccess) "Allowed" else "Allow",
+            subtitle = "Lets Focus measure screen time: screen time on the home screen, app timers and the weekly review all depend on it.",
+            value = when {
+                status.usageAccess -> "Allowed"
+                needsUsage -> "Allow"
+                else -> "Not needed"
+            },
             onClick = { Perms.openUsageAccess(context) },
         )
         SettingRow(

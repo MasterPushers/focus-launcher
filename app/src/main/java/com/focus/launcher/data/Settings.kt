@@ -332,4 +332,11 @@ fun Settings.withSplitSide(side: SplitSide): Settings =
     copy(splitSide = side, showCalendar = showCalendar || side == SplitSide.CALENDAR, showScreenTime = showScreenTime || side == SplitSide.SCREEN_TIME)
 
 /** Whether the black theme is the one to draw, given whether the phone is in dark mode right now. */
+/**
+ * Whether anything switched on needs usage access: screen time on the home screen, app timers or
+ * the weekly review. With all three off Focus is a plain launcher, and asking for the permission
+ * would only nag (issue 69).
+ */
+fun Settings.needsUsageAccess(): Boolean = showScreenTime || timersEnabled || weeklyEnabled
+
 fun Settings.darkFor(systemDark: Boolean): Boolean = if (themeFollowsSystem) systemDark else dark

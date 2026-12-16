@@ -755,12 +755,13 @@ internal fun MusicSection(state: MusicState, onOpenDefault: () -> Unit, onChoose
 
 /**
  * A few lines of your own, kept by Focus and always in sight: a tap edits them then and there.
+ * "Tap to write a note" shows only until a note has been saved once ([hint], issue 19).
  * The notes app, if one was chosen, is the word at the right of the title ([appLabel], [onOpenApp]):
  * what it holds lives on its own servers, so Focus cannot show it, only open it. A long-press
  * anywhere offers the settings of the section.
  */
 @Composable
-fun NoteSection(note: String, appLabel: String?, maxLines: Int, onEdit: () -> Unit, onOpenApp: () -> Unit, onLongClick: () -> Unit, modifier: Modifier = Modifier) {
+fun NoteSection(note: String, hint: Boolean, appLabel: String?, maxLines: Int, onEdit: () -> Unit, onOpenApp: () -> Unit, onLongClick: () -> Unit, modifier: Modifier = Modifier) {
     val c = LocalFocusColors.current
     Column(modifier.fillMaxWidth().press(onLongClick = onLongClick, onClick = onEdit).padding(horizontal = 12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -769,7 +770,9 @@ fun NoteSection(note: String, appLabel: String?, maxLines: Int, onEdit: () -> Un
                 T("$appLabel  →", Modifier.press(onLongClick = onLongClick, onClick = onOpenApp).padding(start = 14.dp, top = 10.dp, bottom = 10.dp), size = 13.sp, color = c.dim, maxLines = 1)
             }
         }
-        if (note.isBlank()) T("Tap to write a note", size = 14.sp, color = c.dim, maxLines = 1)
+        if (note.isBlank()) {
+            if (hint) T("Tap to write a note", size = 14.sp, color = c.dim, maxLines = 1)
+        }
         else T(note, if (hasColourGlyphs(note)) Modifier.monochrome() else Modifier, size = 14.sp, color = c.dim, maxLines = maxLines, lineHeight = 20.sp)
         VSpace(8.dp)
     }

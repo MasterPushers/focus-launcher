@@ -181,6 +181,9 @@ fun HomeScreen(
     var dragOffset by remember { mutableFloatStateOf(0f) }
     var choosingClockTap by remember { mutableStateOf(false) }
     val tip by Graph.state.tip.collectAsStateWithLifecycle()
+    // One-time how-tos: gone once their job is done (issues 19 and 60).
+    val appsFound by Graph.state.appsFound.collectAsStateWithLifecycle()
+    val noteWritten by Graph.state.noteWritten.collectAsStateWithLifecycle()
     // A tip about something that is not on the screen teaches nothing: pass over it.
     LaunchedEffect(tip, settings.showMusic, settings.showNote, settings.showShortcuts, settings.favorites.size, settings.showScreenTime) {
         val absent = (tip == Tip.SECTION_APPS && !settings.showMusic && !settings.showNote) || (tip == Tip.CORNERS && !settings.showShortcuts) ||
@@ -267,7 +270,7 @@ fun HomeScreen(
         val available = (maxHeight - bars.calculateTopPadding() - bars.calculateBottomPadding()).value
         val textScale = LocalDensity.current.fontScale * settings.textScale
         val notices = (if (setupIncomplete) 1 else 0) + (if (pendingReview != null) 1 else 0) + (if (tip != null) 3 else 0) // a framed tip is about three notice lines tall
-        val rowCount = favorites.size.coerceAtLeast(2) // the empty-state hint is two lines tall
+        val rowCount = if (favorites.isEmpty() && appsFound) 0 else favorites.size.coerceAtLeast(2) // the empty-state hint is two lines tall
         val eventCount = events.size
         val preferredRing = (maxHeight * if (settings.showCalendar) 0.25f else 0.29f).coerceIn(140.dp, 236.dp)
 
@@ -299,7 +302,7 @@ fun HomeScreen(
             val calendar = if (settings.showCalendar && !sideCalendar) 22f + 14f * textScale + strip + shownEvents * (18f * textScale + 6f) else 0f
             // Title row as tall as its 48dp buttons, then the song.
             val musicHeight = if (musicVisible) 12f + 48f + 24f * textScale else 0f
-            val noteLines = if (settings.note.isBlank()) 1 else fit.maxEvents
+            val noteLines = if (settings.note.isNotBlank()) fit.maxEvents else if (noteWritten) 0 else 1
             val note = if (settings.showNote) 20f + 14f * textScale + 8f + noteLines * 20f * textScale else 0f
             val sectionCount = listOf(settings.showCalendar && !sideCalendar, musicVisible, settings.showNote).count { it }
             val lines = if (sectionCount > 0) (sectionCount + 1) * 1f else 0f
@@ -432,6 +435,7 @@ fun HomeScreen(
                 Hairline(Modifier.padding(horizontal = 12.dp), c.faint)
                 NoteSection(
                     note = settings.note,
+                    hint = !noteWritten,
                     appLabel = noteApp?.label,
                     maxLines = fit.maxEvents,
                     onEdit = { editingNote = true },
@@ -447,7 +451,8 @@ fun HomeScreen(
 
             // Fast apps
             if (favorites.isEmpty()) {
-                T(
+                // Until the app list has been opened once; after that an empty home screen stays empty.
+                if (!appsFound) T(
                     "Swipe left for your apps.\nLong-press one to pin it here.",
                     Modifier.fillMaxWidth().clickable { onOpenDrawer(false) }.padding(horizontal = 12.dp, vertical = 8.dp),
                     size = 15.sp, color = c.dim, align = settings.homeAlign.text(), lineHeight = 23.sp,
@@ -614,7 +619,10 @@ fun HomeScreen(
             placeholder = "Write something",
             onDismiss = { editingNote = false },
             multiline = true,
-        ) { text -> Graph.settings.update { it.copy(note = text) } }
+        ) { text ->
+            Graph.settings.update { it.copy(note = text) }
+            Graph.state.wroteNote()
+        }
     }
     if (choosingSplitSide) {
         ChoiceDialog(
