@@ -22,6 +22,9 @@ import com.focus.launcher.data.DayUsage
 import com.focus.launcher.data.LimitSource
 import com.focus.launcher.data.MAX_FAVORITES
 import com.focus.launcher.data.Settings
+import com.focus.launcher.data.createFolderWith
+import com.focus.launcher.data.folderOf
+import com.focus.launcher.data.shownFavorites
 import com.focus.launcher.service.FocusAccessibilityService
 import com.focus.launcher.ui.components.ChoiceDialog
 import com.focus.launcher.ui.components.FocusDialog
@@ -35,7 +38,7 @@ import com.focus.launcher.util.Perms
 import com.focus.launcher.util.formatDuration
 import com.focus.launcher.util.formatMinutes
 
-private enum class Sub { NONE, TIMER, RENAME, REPLACE, SHORTCUT }
+private enum class Sub { NONE, TIMER, RENAME, REPLACE, SHORTCUT, FOLDER, NEW_FOLDER }
 
 /**
  * The long-press menu of an app, on the home screen and in the drawer alike. Opened from a corner
@@ -54,7 +57,8 @@ fun AppMenu(
     var sub by remember { mutableStateOf(Sub.NONE) }
 
     val installed by Graph.apps.apps.collectAsStateWithLifecycle()
-    val favorites = settings.favorites.filter { key -> installed.any { it.key == key } }
+    // Pinned folders take places on the home screen too; they must survive this list being written back.
+    val favorites = settings.shownFavorites { key -> installed.any { it.key == key } }
     val isFavorite = app.key in favorites
     val isHidden = app.key in settings.hidden
     val limit = Graph.limits.limitFor(app.packageName, settings)
@@ -99,6 +103,7 @@ fun AppMenu(
                         }
                     }
                 }
+                MenuRow("Folder", detail = settings.folderOf(app.key)?.name?.let { if (it.length > 20) it.take(19) + "…" else it } ?: "none") { sub = Sub.FOLDER }
                 if (Graph.apps.canLimit(app.packageName)) {
                     MenuRow("App timer", detail = limit?.let { formatMinutes(it.minutes) + " a day" } ?: "Off") { sub = Sub.TIMER }
                 }
@@ -110,6 +115,23 @@ fun AppMenu(
                     }
                     onDismiss()
                 }
+            }
+        }
+
+        Sub.FOLDER -> FolderPicker(app, settings, onNewFolder = { sub = Sub.NEW_FOLDER }, onDismiss = onDismiss)
+
+        Sub.NEW_FOLDER -> TextInputDialog(
+            title = "New folder",
+            subtitle = "${app.label} goes into it.",
+            initial = "",
+            placeholder = "Name",
+            confirmLabel = "Create",
+            onDismiss = onDismiss,
+        ) { name ->
+            if (name.isNotBlank()) {
+                val before = settings.folderOf(app.key)
+                Graph.settings.update { it.createFolderWith(name, app.key) }
+                if (before != null && !before.name.equals(name.trim(), ignoreCase = true)) goneToast(context, before)
             }
         }
 
@@ -132,7 +154,7 @@ fun AppMenu(
         Sub.REPLACE -> ChoiceDialog(
             title = "Fast apps are full",
             subtitle = "Choose the one ${app.label} should replace.",
-            options = favorites.map { key -> key to (installed.firstOrNull { it.key == key }?.label ?: key) },
+            options = favorites.map { key -> key to homeLabel(key, settings, installed) },
             selected = null,
             onDismiss = onDismiss,
         ) { replaced ->

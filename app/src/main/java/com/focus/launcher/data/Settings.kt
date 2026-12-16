@@ -105,6 +105,8 @@ data class Settings(
     val drawerSort: DrawerSort = DrawerSort.ALPHA,
     val hidden: Set<String> = emptySet(),
     val renames: Map<String, String> = emptyMap(),
+    /** Named groups of apps (issue 64). One pinned to home is a "folder:<id>" entry of [favorites]. */
+    val folders: List<AppFolder> = emptyList(),
 
     // App timers
     val timersEnabled: Boolean = true,
@@ -184,6 +186,7 @@ data class Settings(
         put("drawerSort", drawerSort.name)
         put("hidden", JSONArray(hidden.toList()))
         put("renames", JSONObject(renames))
+        put("folders", folders.toJson())
 
         put("timersEnabled", timersEnabled)
         put("socialDefaultMin", socialDefaultMin)
@@ -216,6 +219,7 @@ data class Settings(
 
         fun fromJson(o: JSONObject): Settings {
             val d = Settings()
+            val folders = foldersFromJson(o.optJSONArray("folders"))
             return Settings(
                 dark = o.optBoolean("dark", d.dark),
                 themeFollowsSystem = o.optBoolean("themeFollowsSystem", d.themeFollowsSystem),
@@ -253,7 +257,10 @@ data class Settings(
                 noteApp = o.optString("noteApp", d.noteApp),
                 noteLink = o.optString("noteLink", d.noteLink),
                 homeAlign = enumOr(o.optString("homeAlign"), d.homeAlign),
-                favorites = o.optJSONArray("favorites").strings().take(MAX_FAVORITES),
+                // A pinned folder that is no longer there frees its place.
+                favorites = o.optJSONArray("favorites").strings()
+                    .filter { key -> folderIdOf(key)?.let { id -> folders.any { it.id == id } } ?: true }
+                    .take(MAX_FAVORITES),
                 showShortcuts = o.optBoolean("showShortcuts", d.showShortcuts),
                 leftShortcut = o.optString("leftShortcut", d.leftShortcut),
                 rightShortcut = o.optString("rightShortcut", d.rightShortcut),
@@ -265,6 +272,7 @@ data class Settings(
                 drawerSort = enumOr(o.optString("drawerSort"), d.drawerSort),
                 hidden = o.optJSONArray("hidden").strings().toSet(),
                 renames = o.optJSONObject("renames").stringMap(),
+                folders = folders,
 
                 timersEnabled = o.optBoolean("timersEnabled", d.timersEnabled),
                 socialDefaultMin = o.optInt("socialDefaultMin", d.socialDefaultMin),
