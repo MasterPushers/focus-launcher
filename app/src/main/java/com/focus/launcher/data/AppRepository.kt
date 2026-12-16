@@ -402,6 +402,27 @@ class AppRepository(
     }
 
     /**
+     * Packages that are calendar apps, for the calendar app picker (issues 17, 34): what the phone
+     * would open as its calendar, and what takes "show this day", a new event or an event to show.
+     */
+    fun calendarPackages(): Set<String> {
+        val out = HashSet<String>()
+        val probes = listOf(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_CALENDAR),
+            Intent(Intent.ACTION_VIEW, "content://com.android.calendar/time/0".toUri()),
+            Intent(Intent.ACTION_INSERT).setType("vnd.android.cursor.dir/event"),
+            Intent(Intent.ACTION_VIEW).setType("vnd.android.cursor.item/event"),
+        )
+        for (probe in probes) {
+            try {
+                pm.queryIntentActivities(probe, 0).forEach { out += it.activityInfo.packageName }
+            } catch (_: Exception) {
+            }
+        }
+        return out
+    }
+
+    /**
      * Apps that must never be walled off: this launcher, the dialer (emergency calls), system
      * settings (the way out of any misconfiguration) and other home screens.
      */

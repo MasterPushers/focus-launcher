@@ -25,6 +25,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.focus.launcher.data.CALENDAR_ALL
 import com.focus.launcher.data.CalendarInfo
+import com.focus.launcher.data.chosenCalendarKeys
+import com.focus.launcher.ui.components.DialogButtons
 import com.focus.launcher.ui.components.FocusDialog
 import com.focus.launcher.ui.components.Hairline
 import com.focus.launcher.ui.components.T
@@ -32,29 +34,39 @@ import com.focus.launcher.ui.components.UnderlinedField
 import com.focus.launcher.ui.theme.LocalFocusColors
 
 /**
- * Picks the one calendar shown on the home screen. Phones with a few Google accounts easily carry
- * a dozen calendars, half of them called "Holidays", so the list can be searched by calendar or
- * account name, and every entry says how many events it has coming up: the quickest way to
- * recognise the one you live in.
+ * Picks the calendar shown on the home screen: one with a tap, as always, or several shown together
+ * (issue 47: your own, birthdays, holidays), ticked one by one after "Show several together…".
+ * Phones with a few Google accounts easily carry a dozen calendars, half of them called
+ * "Holidays", so the list can be searched by calendar or account name, and every entry says how
+ * many events it has coming up: the quickest way to recognise the one you live in.
  */
 @Composable
 internal fun CalendarPickerDialog(
     calendars: List<CalendarInfo>,
     upcomingCounts: Map<String, Int>,
-    selectedKey: String?,
+    /** What the home screen shows now: calendar keys, or [CALENDAR_ALL] alone. */
+    selected: List<String>,
     workProfileBlocked: Boolean,
     onDismiss: () -> Unit,
-    onPick: (String) -> Unit,
+    onPick: (List<String>) -> Unit,
 ) {
     val c = LocalFocusColors.current
     var query by remember { mutableStateOf(TextFieldValue("")) }
+    // Several at once: a tap ticks a calendar on or off, "Done" saves. Already so when several are shown.
+    var several by remember { mutableStateOf(selected.size > 1) }
+    var ticked by remember { mutableStateOf(selected.filter { it != CALENDAR_ALL }.toSet()) }
     val shown = remember(calendars, query.text) {
         val q = query.text.trim()
         if (q.isEmpty()) calendars
         else calendars.filter { it.name.contains(q, ignoreCase = true) || it.account.contains(q, ignoreCase = true) }
     }
 
-    FocusDialog(onDismiss, title = "Calendar to show", subtitle = "One calendar at a time. Search by calendar or account name.", tall = true) {
+    FocusDialog(
+        onDismiss,
+        title = if (several) "Calendars to show" else "Calendar to show",
+        subtitle = if (several) "Tap each one to show, then Done." else "Tap the one to show. Search by calendar or account name.",
+        tall = true,
+    ) {
         UnderlinedField(
             value = query,
             onValueChange = { query = it },
@@ -77,16 +89,28 @@ internal fun CalendarPickerDialog(
                     }
                 }
             }
+            if (!several && query.text.isBlank() && calendars.size > 1) {
+                item(key = "several") {
+                    Column {
+                        CalendarRow("Show several together…", account = null, detail = null, selected = false) { several = true }
+                        Hairline()
+                    }
+                }
+            }
             items(shown, key = { it.key }) { calendar ->
                 val count = upcomingCounts[calendar.key] ?: 0
                 CalendarRow(
                     name = calendar.name,
                     account = calendar.account.takeIf { it.isNotEmpty() && it != calendar.name },
                     detail = if (count > 0) "$count upcoming" else "empty",
-                    selected = calendar.key == selectedKey,
+                    selected = calendar.key in (if (several) ticked else selected),
                 ) {
-                    onPick(calendar.key)
-                    onDismiss()
+                    if (several) {
+                        ticked = if (calendar.key in ticked) ticked - calendar.key else ticked + calendar.key
+                    } else {
+                        onPick(listOf(calendar.key))
+                        onDismiss()
+                    }
                 }
             }
             if (shown.isEmpty()) {
@@ -96,11 +120,17 @@ internal fun CalendarPickerDialog(
             }
             if (query.text.isBlank()) {
                 item(key = "all") {
-                    CalendarRow("All calendars together", account = null, detail = null, selected = selectedKey == CALENDAR_ALL) {
-                        onPick(CALENDAR_ALL)
+                    CalendarRow("All calendars together", account = null, detail = null, selected = !several && CALENDAR_ALL in selected) {
+                        onPick(listOf(CALENDAR_ALL))
                         onDismiss()
                     }
                 }
+            }
+        }
+        if (several) {
+            DialogButtons(onDismiss, confirmLabel = "Done") {
+                onPick(chosenCalendarKeys(calendars.map { it.key }, ticked))
+                onDismiss()
             }
         }
     }

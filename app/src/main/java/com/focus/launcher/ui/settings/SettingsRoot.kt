@@ -6,6 +6,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import com.focus.launcher.data.SettingsBackup
 import java.time.LocalDate
 import android.content.Context
+import android.content.Intent
+import androidx.core.net.toUri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -226,6 +228,9 @@ private fun AboutPage(onBack: () -> Unit, go: (String) -> Unit) {
             subtitle = "Replaces every setting with those in a backup file. Apps that are not installed here are skipped.",
             onClick = { restoreFrom.launch(arrayOf("application/json", "text/plain", "*/*")) },
         )
+        Section("Open source")
+        SettingRow("Source code", subtitle = "github.com/MasterPushers/focus-launcher", onClick = { openInBrowser(context, SOURCE_URL) })
+        SettingRow("Report a problem or an idea", subtitle = "Opens the issues page on GitHub.", onClick = { openInBrowser(context, "$SOURCE_URL/issues") })
         Column(Modifier.padding(horizontal = 24.dp, vertical = 12.dp)) {
             T("Focus ${BuildConfig.VERSION_NAME}", size = 20.sp, weight = FontWeight.Medium)
             VSpace(12.dp)
@@ -256,6 +261,15 @@ private fun AboutPage(onBack: () -> Unit, go: (String) -> Unit) {
                 T("–  $tip", Modifier.padding(vertical = 4.dp), size = 15.sp, color = c.dim, lineHeight = 22.sp)
             }
         }
+    }
+}
+
+private const val SOURCE_URL = "https://github.com/MasterPushers/focus-launcher"
+
+/** Hands [url] to the browser. Focus itself has no internet permission and needs none for this. */
+private fun openInBrowser(context: Context, url: String) {
+    if (!Perms.start(context, Intent(Intent.ACTION_VIEW, url.toUri()))) {
+        Toast.makeText(context, "No browser found", Toast.LENGTH_SHORT).show()
     }
 }
 
