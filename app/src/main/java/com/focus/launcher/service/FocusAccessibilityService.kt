@@ -33,6 +33,9 @@ import kotlinx.coroutines.launch
  *
  * Being a system-bound accessibility service is also what permits starting that activity from
  * the background, and what keeps the process alive while another app is on screen.
+ *
+ * Split-screen and pop-up windows keep two apps on screen, and only the one opened last raises a
+ * window event. A limited app left beside it is watched separately ([beside], issue 60).
  */
 class FocusAccessibilityService : AccessibilityService() {
 
@@ -49,11 +52,22 @@ class FocusAccessibilityService : AccessibilityService() {
     private val check = Runnable { evaluate() }
     private var warn: Runnable? = null
 
+    /**
+     * A limited app still on screen beside the one in front: [since] it came to the front, and the
+     * moment another app joined it ([coveredAt]). From then on the usage log stops counting it (it
+     * counts the app opened last), so its time beside the other app is added here.
+     */
+    private data class Beside(val since: Long, val coveredAt: Long)
+
+    private val beside = HashMap<String, Beside>()
+    private val besideCheck = Runnable { checkBeside() }
+
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
                 Intent.ACTION_SCREEN_OFF -> {
                     cancelTimers()
+                    clearBeside()
                     Graph.limits.sessionConsent = null // the next unlock is a new visit
                 }
                 // After unlocking, the same app is back in front without a fresh window event.
@@ -89,9 +103,18 @@ class FocusAccessibilityService : AccessibilityService() {
         // that app, so that app's timer keeps running instead of the browser's.
         val front = tabs.resumed(pkg, cls, System.currentTimeMillis())
         if (front == currentPkg) return
+        val previous = currentPkg
+        val previousSince = sessionStart
+        val now = System.currentTimeMillis()
         currentPkg = front
-        sessionStart = System.currentTimeMillis()
+        sessionStart = now
         generation++
+        beside.remove(front)
+        if (cls != BlockActivity::class.java.name && Graph.apps.isHomeApp(front)) {
+            clearBeside() // home: nothing is left on screen beside anything
+        } else if (previous != null && front != packageName && previous != packageName && !Graph.apps.isHomeApp(previous)) {
+            watchBeside(previous, previousSince, now)
+        }
         evaluate()
     }
 
@@ -110,6 +133,7 @@ class FocusAccessibilityService : AccessibilityService() {
     private fun shutdown() {
         if (instance === this) instance = null
         cancelTimers()
+        clearBeside()
         try {
             unregisterReceiver(screenReceiver)
         } catch (_: Exception) {
@@ -133,6 +157,69 @@ class FocusAccessibilityService : AccessibilityService() {
         main.removeCallbacks(check)
         warn?.let(main::removeCallbacks)
         warn = null
+    }
+
+    private fun clearBeside() {
+        beside.clear()
+        main.removeCallbacks(besideCheck)
+    }
+
+    /**
+     * [pkg] just lost the front to another app. Normally it was paused; if the usage log says it is
+     * still resumed a moment later, it shares the screen and its limit is watched from here.
+     */
+    private fun watchBeside(pkg: String, since: Long, coveredAt: Long) {
+        if (Graph.limits.limitFor(pkg) == null) return
+        main.postDelayed({
+            if (currentPkg == pkg) return@postDelayed
+            Graph.scope.launch(Dispatchers.IO) {
+                val still = Graph.usage.isStillOnScreen(pkg, since - 2_000)
+                main.post {
+                    if (!still || currentPkg == pkg) return@post
+                    Log.i(TAG, "$pkg: still on screen beside $currentPkg")
+                    beside[pkg] = Beside(since, coveredAt)
+                    checkBeside()
+                }
+            }
+        }, BESIDE_GRACE_MS)
+    }
+
+    /** Looks at every app on screen beside the one in front: blocks the ones out of time, waits for the rest. */
+    private fun checkBeside() {
+        main.removeCallbacks(besideCheck)
+        if (beside.isEmpty()) return
+        val watched = beside.toMap()
+        Graph.scope.launch(Dispatchers.IO) {
+            val now = System.currentTimeMillis()
+            val gone = ArrayList<String>()
+            val due = ArrayList<Triple<String, Long, AppLimit>>()
+            var next = Long.MAX_VALUE
+            for ((pkg, b) in watched) {
+                val limits = Graph.limits
+                val limit = limits.limitFor(pkg)
+                if (limit == null || limits.isBypassedToday(pkg) || !Graph.usage.isStillOnScreen(pkg, b.since - 2_000)) {
+                    gone += pkg
+                    continue
+                }
+                val passUntil = limits.extensionUntil(pkg)
+                if (now < passUntil) {
+                    next = minOf(next, passUntil - now + 250)
+                    continue
+                }
+                val used = Graph.usage.usageTodayMs(pkg) + (now - b.coveredAt)
+                val remaining = limit.millis - used
+                if (remaining <= 0) due += Triple(pkg, used, limit) else next = minOf(next, remaining + 300)
+            }
+            main.post {
+                for (pkg in gone) if (beside[pkg] == watched[pkg]) beside.remove(pkg)
+                for ((pkg, used, limit) in due) {
+                    if (beside[pkg] != watched[pkg]) continue
+                    // The wall is already up: look again once it has been dealt with.
+                    if (currentPkg == packageName) next = minOf(next, 5_000L) else block(pkg, used, limit)
+                }
+                if (beside.isNotEmpty()) main.postDelayed(besideCheck, if (next == Long.MAX_VALUE) 60_000L else next.coerceAtLeast(1_500))
+            }
+        }
     }
 
     /** Works out what, if anything, has to happen for the app that is in front right now. */
@@ -234,6 +321,9 @@ class FocusAccessibilityService : AccessibilityService() {
     companion object {
         private const val TAG = "FocusTimer"
 
+        /** As [com.focus.launcher.data.ForegroundTracker]'s grace: time for a pause to reach the usage log. */
+        private const val BESIDE_GRACE_MS = 3_000L
+
         @Volatile
         private var instance: FocusAccessibilityService? = null
 
@@ -242,7 +332,10 @@ class FocusAccessibilityService : AccessibilityService() {
         /** Re-checks the app in front; call after limits or passes change. */
         fun recheck() {
             val service = instance ?: return
-            service.main.post { service.evaluate() }
+            service.main.post {
+                service.evaluate()
+                service.checkBeside()
+            }
         }
 
         fun openNotifications(): Boolean =
