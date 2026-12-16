@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.BasicTextField
@@ -51,18 +52,25 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.focus.launcher.Graph
 import com.focus.launcher.data.AppEntry
+import com.focus.launcher.data.AppFolder
 import com.focus.launcher.data.DayUsage
 import com.focus.launcher.data.DrawerSort
 import com.focus.launcher.data.Settings
+import com.focus.launcher.data.groupIntoFolders
+import com.focus.launcher.data.sortedByName
 import com.focus.launcher.ui.TestTags
 import com.focus.launcher.ui.components.ChoiceDialog
+import com.focus.launcher.ui.components.Hairline
 import com.focus.launcher.ui.components.Label
 import com.focus.launcher.ui.components.T
 import com.focus.launcher.ui.components.TabChip
@@ -87,7 +95,8 @@ private const val DAY_MS = 86_400_000L
  * Page two of the launcher: a search bar, the apps installed in the last 24 hours, and every app
  * as a plain list. With a work profile the list splits into Personal / Work tabs; "Sort" orders it
  * A–Z, by most used or by last used. Search always covers both profiles. No icons anywhere.
- * Long-press a row for its menu.
+ * Folders (issue 64) sit above the apps, by name, closed until tapped; an app in a folder is shown
+ * inside it, not a second time in the list. Long-press a row, folder or app, for its menu.
  */
 @Composable
 fun DrawerScreen(
@@ -102,6 +111,7 @@ fun DrawerScreen(
     onSearchFocusHandled: () -> Unit,
     onLaunch: (AppEntry) -> Unit,
     onAppMenu: (AppEntry) -> Unit,
+    onFolderMenu: (AppFolder) -> Unit,
     /** A tip that is about this page, shown under the search bar until it has been done. */
     hint: String? = null,
 ) {
@@ -150,11 +160,24 @@ fun DrawerScreen(
             DrawerSort.RECENT -> inProfile.sortedByDescending { if (it.isWorkProfile) 0L else stats[it.packageName]?.second ?: 0L }
         }
     }
-    // Search ignores tab and sort: it looks through both profiles and ranks by match.
+    // Folders, by name. Each shows the apps of this tab that are in it, in the list's order; one
+    // with none of them here is not shown. The apps in a folder leave the list below.
+    val folders = remember(settings.folders) { settings.folders.sortedByName() }
+    val grouping = remember(sorted, folders) { groupIntoFolders(sorted, folders) { it.key } }
+    // Ids of the folders that are open. All close again whenever the drawer is left.
+    var open by remember { mutableStateOf(emptySet<String>()) }
+    val toggle: (String) -> Unit = { id -> open = if (id in open) open - id else open + id }
+    // Search ignores tab and sort: it looks through both profiles and ranks by match. Apps in
+    // folders match like any other app; a folder whose name matches is listed after them.
     val ranked = remember(visible, query, searchNames) {
         if (query.isBlank()) emptyList() else rankApps(visible, query, searchNames)
     }
-    val results = remember(ranked, sorted, query) { if (query.isBlank()) sorted else ranked.map { it.second } }
+    val results = remember(ranked, grouping, query) { if (query.isBlank()) grouping.loose else ranked.map { it.second } }
+    val rankedFolders = remember(visible, folders, query) {
+        if (query.isBlank() || folders.isEmpty()) emptyList()
+        else rankMatches(groupIntoFolders(visible, folders) { it.key }.folders, normalize(query)) { normalize(it.first.name) }
+    }
+    val shownFolders = if (searching) rankedFolders.map { it.second } else grouping.folders
     val recent = remember(inProfile, settings.showRecentInstalls) {
         if (!settings.showRecentInstalls) emptyList()
         else {
@@ -163,11 +186,15 @@ fun DrawerScreen(
                 .sortedByDescending { it.firstInstallTime }
         }
     }
-    // Number of list items that come before the alphabetical block (section labels + recent apps).
-    val leadingItems = if (!searching && recent.isNotEmpty()) recent.size + 2 else 0
+    // Number of list items that come before the alphabetical block (section labels + recent apps,
+    // then each folder: its row, and while open its apps and the line under them).
+    val leadingItems = if (searching) 0 else {
+        (if (recent.isNotEmpty()) recent.size + 2 else 0) +
+            grouping.folders.sumOf { (folder, inside) -> 1 + if (folder.id in open) inside.size + 1 else 0 }
+    }
     // Letters only mean something in an alphabetical list.
-    val letters = remember(sorted, sort, leadingItems) {
-        if (sort == DrawerSort.ALPHA) letterIndex(sorted, leadingItems) else emptyList()
+    val letters = remember(results, sort, leadingItems, searching) {
+        if (sort == DrawerSort.ALPHA && !searching) letterIndex(results, leadingItems) else emptyList()
     }
 
     // The keyboard only ever opens on purpose: by the "open right away" setting, by swiping up on
@@ -180,15 +207,26 @@ fun DrawerScreen(
         } else {
             focusManager.clearFocus()
             keyboard?.hide()
+            // Folders start closed on every visit.
+            open = emptySet()
             // Back to the top while nobody is looking, so the next visit starts at A, not where the last one ended.
             listState.scrollToItem(0)
         }
     }
     // stats is a key too: when it arrives the list reorders, and a keyed list would follow the old top row.
     LaunchedEffect(query, workTab, sort, stats) { listState.scrollToItem(0) }
+    // A new folder's row goes in above the row at the top, and the list would keep that row at the
+    // top, leaving the new folder just out of sight. At the top of the list, show it.
+    val folderCount = grouping.folders.size
+    LaunchedEffect(folderCount) {
+        if (listState.firstVisibleItemIndex <= folderCount && listState.firstVisibleItemScrollOffset == 0) listState.scrollToItem(0)
+    }
     // Optional: open the app as soon as the search narrows down to exactly one (by name; see soleMatch).
-    LaunchedEffect(ranked, query) {
-        if (settings.autoLaunch && isActive && query.trim().length >= 2) soleMatch(ranked)?.let(onLaunch)
+    // A folder whose name holds the words may be what is wanted: then nothing opens by itself.
+    LaunchedEffect(ranked, rankedFolders, query) {
+        if (settings.autoLaunch && isActive && query.trim().length >= 2 && rankedFolders.none { it.first <= RANK_INSIDE }) {
+            soleMatch(ranked)?.let(onLaunch)
+        }
     }
 
     Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
@@ -220,9 +258,22 @@ fun DrawerScreen(
                     autoCorrectEnabled = false,
                     imeAction = ImeAction.Go,
                 ),
-                // Go opens the best match; with no app matching, it searches the web for the words.
+                // Go opens the best match; with only a folder matching it opens that; with nothing
+                // matching, it searches the web for the words.
                 keyboardActions = KeyboardActions(onAny = {
-                    if (searching) results.firstOrNull()?.let(onLaunch) ?: searchWebFor(context, query)
+                    if (searching) {
+                        val app = results.firstOrNull()
+                        val folder = shownFolders.firstOrNull()?.first
+                        when {
+                            app != null -> onLaunch(app)
+                            folder != null -> {
+                                open = open + folder.id
+                                focusManager.clearFocus()
+                                keyboard?.hide()
+                            }
+                            else -> searchWebFor(context, query)
+                        }
+                    }
                 }),
                 decorationBox = { inner ->
                     Box {
@@ -269,10 +320,12 @@ fun DrawerScreen(
                     }
                     item(key = "label:all") { SectionLabel("All apps", top = 22) }
                 }
+                if (!searching) folderItems(shownFolders, open, settings, today, showIndex, toggle, onLaunch, onAppMenu, onFolderMenu)
                 items(results, key = { it.key }) { app ->
                     AppRow(app, settings, today, showIndex, onLaunch, onAppMenu)
                 }
-                if (results.isEmpty()) {
+                if (searching) folderItems(shownFolders, open, settings, today, showIndex, toggle, onLaunch, onAppMenu, onFolderMenu)
+                if (results.isEmpty() && shownFolders.isEmpty()) {
                     item(key = "empty") {
                         T(
                             if (!loaded) "Loading…" else if (searching) "No app matches “${query.trim()}”" else "No apps",
@@ -370,6 +423,62 @@ private fun SectionLabel(text: String, top: Int = 10) {
     Label(text, Modifier.padding(start = 30.dp, end = 30.dp, top = top.dp, bottom = 6.dp))
 }
 
+/** Where a row's name starts, and where an app's name inside an open folder starts: a step in. */
+private val ROW_START = 30.dp
+private val NESTED_START = 52.dp
+
+/** Each folder's row and, while it is open, its apps and a line under the last of them. */
+private fun LazyListScope.folderItems(
+    folders: List<Pair<AppFolder, List<AppEntry>>>,
+    open: Set<String>,
+    settings: Settings,
+    today: DayUsage?,
+    indexShown: Boolean,
+    onToggle: (String) -> Unit,
+    onLaunch: (AppEntry) -> Unit,
+    onAppMenu: (AppEntry) -> Unit,
+    onFolderMenu: (AppFolder) -> Unit,
+) {
+    for ((folder, inside) in folders) {
+        val isOpen = folder.id in open
+        item(key = "folder:" + folder.id) {
+            FolderRow(folder, inside.size, isOpen, indexShown, { onToggle(folder.id) }) { onFolderMenu(folder) }
+        }
+        if (isOpen) {
+            items(inside, key = { "in:" + folder.id + ":" + it.key }) { app ->
+                AppRow(app, settings, today, indexShown, onLaunch, onAppMenu, start = NESTED_START, size = 18)
+            }
+            item(key = "end:" + folder.id) {
+                Hairline(Modifier.padding(start = ROW_START, end = if (indexShown) 42.dp else 30.dp, top = 6.dp, bottom = 10.dp))
+            }
+        }
+    }
+}
+
+/**
+ * A folder in the list: its name, how many apps it holds here, and a "›" that turns down while it
+ * is open. A tap opens or closes it in place; a long-press opens its menu.
+ */
+@Composable
+private fun FolderRow(folder: AppFolder, count: Int, open: Boolean, indexShown: Boolean, onToggle: () -> Unit, onMenu: () -> Unit) {
+    val c = LocalFocusColors.current
+    val turn by animateFloatAsState(if (open) 90f else 0f, tween(180), label = "folder")
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .press(onLongClick = onMenu, onClick = onToggle)
+            .semantics { stateDescription = if (open) "Open" else "Closed" }
+            .padding(start = ROW_START, end = if (indexShown) 42.dp else 30.dp, top = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        val name = if (hasColourGlyphs(folder.name)) Modifier.weight(1f).monochrome() else Modifier.weight(1f)
+        T(folder.name, name, size = 20.sp, maxLines = 1)
+        T(count.toString(), size = 13.sp, color = c.dim, maxLines = 1)
+        T("›", Modifier.graphicsLayer { rotationZ = turn }, size = 20.sp, color = c.dim, maxLines = 1)
+    }
+}
+
 @Composable
 private fun AppRow(
     app: AppEntry,
@@ -378,6 +487,8 @@ private fun AppRow(
     indexShown: Boolean,
     onLaunch: (AppEntry) -> Unit,
     onAppMenu: (AppEntry) -> Unit,
+    start: Dp = ROW_START,
+    size: Int = 20,
 ) {
     val c = LocalFocusColors.current
     val limit = remember(app.packageName, settings.appLimits, settings.timersEnabled, settings.socialDefaultMin, settings.gameDefaultMin) {
@@ -390,12 +501,12 @@ private fun AppRow(
         Modifier
             .fillMaxWidth()
             .press(onLongClick = { onAppMenu(app) }) { onLaunch(app) }
-            .padding(start = 30.dp, end = if (indexShown) 42.dp else 30.dp, top = 12.dp, bottom = 12.dp),
+            .padding(start = start, end = if (indexShown) 42.dp else 30.dp, top = 12.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         val name = if (hasColourGlyphs(app.label)) Modifier.weight(1f).monochrome() else Modifier.weight(1f)
-        T(app.label, name, size = 20.sp, color = if (spent) c.faint else c.fg, maxLines = 1)
+        T(app.label, name, size = size.sp, color = if (spent) c.faint else c.fg, maxLines = 1)
         if (app.isWorkProfile) WorkBadge()
         if (limit != null && settings.showUsageInDrawer) {
             T("${formatDuration(used)} / ${formatMinutes(limit.minutes)}", size = 13.sp, color = if (spent) c.faint else c.dim, maxLines = 1)

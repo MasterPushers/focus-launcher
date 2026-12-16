@@ -31,6 +31,9 @@ import com.focus.launcher.data.FontChoice
 import com.focus.launcher.data.HomeAlign
 import com.focus.launcher.data.LaunchAnimation
 import com.focus.launcher.data.MAX_FAVORITES
+import com.focus.launcher.data.folder
+import com.focus.launcher.data.folderIdOf
+import com.focus.launcher.data.shownFavorites
 import com.focus.launcher.data.RingMode
 import com.focus.launcher.data.SHORTCUT_CAMERA
 import com.focus.launcher.data.SHORTCUT_PHONE
@@ -64,7 +67,7 @@ internal fun HomePage(settings: Settings, apps: List<AppEntry>, onBack: () -> Un
     val context = LocalContext.current
     var dialog by remember { mutableStateOf(HomeDialog.NONE) }
     val close = { dialog = HomeDialog.NONE }
-    val favoriteCount = settings.favorites.count { key -> apps.any { it.key == key } }
+    val favoriteCount = settings.shownFavorites { key -> apps.any { it.key == key } }.size
     // Switching the calendar section on is also the moment to ask for the permission it needs.
     var calendarGrants by remember { mutableIntStateOf(0) }
     val askCalendar = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { calendarGrants++ }
@@ -239,8 +242,8 @@ internal fun HomePage(settings: Settings, apps: List<AppEntry>, onBack: () -> Un
 internal fun FastAppsPage(settings: Settings, apps: List<AppEntry>, onBack: () -> Unit) {
     val c = LocalFocusColors.current
     var adding by remember { mutableStateOf(false) }
-    val favorites = settings.favorites.mapNotNull { key -> apps.firstOrNull { it.key == key } }
-    val keys = favorites.map { it.key }
+    // Pinned folders (issue 64) are listed, moved and removed here like the apps.
+    val keys = settings.shownFavorites { key -> apps.any { it.key == key } }
 
     fun move(index: Int, delta: Int) {
         val target = index + delta
@@ -251,17 +254,19 @@ internal fun FastAppsPage(settings: Settings, apps: List<AppEntry>, onBack: () -
     }
 
     Page("Fast apps", onBack) {
-        Note("The apps listed on your home screen, in this order. You can also add one from the app drawer: long-press it, then “Move to fast apps”.")
-        favorites.forEachIndexed { i, app ->
+        Note("The apps listed on your home screen, in this order. You can also add one from the app drawer: long-press it, then “Move to fast apps”. A folder goes there from its own long-press menu.")
+        keys.forEachIndexed { i, key ->
+            val folder = folderIdOf(key)?.let { settings.folder(it) }
             Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                T(app.label, Modifier.weight(1f).padding(vertical = 15.dp), size = 18.sp, maxLines = 1)
+                T(folder?.name ?: apps.firstOrNull { it.key == key }?.label ?: key, Modifier.weight(1f).padding(vertical = 15.dp), size = 18.sp, maxLines = 1)
+                if (folder != null) T("folder", Modifier.padding(horizontal = 4.dp), size = 13.sp, color = c.dim, maxLines = 1)
                 T("↑", Modifier.clickable(enabled = i > 0) { move(i, -1) }.padding(12.dp), size = 18.sp, color = if (i > 0) c.fg else c.line)
                 T("↓", Modifier.clickable(enabled = i < keys.lastIndex) { move(i, 1) }.padding(12.dp), size = 18.sp, color = if (i < keys.lastIndex) c.fg else c.line)
-                T("Remove", Modifier.clickable { update { it.copy(favorites = keys - app.key) } }.padding(12.dp), size = 14.sp, color = c.dim)
+                T("Remove", Modifier.clickable { update { it.copy(favorites = keys - key) } }.padding(12.dp), size = 14.sp, color = c.dim)
             }
         }
-        if (favorites.size < MAX_FAVORITES) {
-            SettingRow("Add an app", value = "${favorites.size} / $MAX_FAVORITES", onClick = { adding = true })
+        if (keys.size < MAX_FAVORITES) {
+            SettingRow("Add an app", value = "${keys.size} / $MAX_FAVORITES", onClick = { adding = true })
         } else {
             Note("That's the maximum. Five is plenty.")
         }
