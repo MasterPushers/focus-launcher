@@ -229,6 +229,27 @@ class UsageRepository(private val context: Context, private val apps: () -> AppR
     }
 
     /**
+     * Whether [pkg] is still resumed, having come up at or after [since]: true while it shares the
+     * screen with another app (split-screen, a pop-up window). See [OnScreen].
+     */
+    fun isStillOnScreen(pkg: String, since: Long): Boolean {
+        if (!hasAccess()) return false
+        val events = try {
+            usm.queryEvents(since, System.currentTimeMillis() + 1000)
+        } catch (_: Exception) {
+            return false
+        } ?: return false
+        val e = UsageEvents.Event()
+        val seq = sequence {
+            while (events.hasNextEvent()) {
+                events.getNextEvent(e)
+                yield(e.eventType to (e.packageName ?: ""))
+            }
+        }
+        return OnScreen.still(seq, pkg)
+    }
+
+    /**
      * Per package over the last [days] days: foreground time and the moment of last use, taken
      * from the system's own aggregates. Only orders the drawer ("most used", "recent").
      */

@@ -72,6 +72,29 @@ class AppState(context: Context) {
         _tip.value = Tip.entries.getOrNull(index)
     }
 
+    private val _appsFound = MutableStateFlow(prefs.getBoolean(KEY_APPS_FOUND, false))
+    /**
+     * The app list has been opened at least once. Until then an empty home screen says how to get
+     * there and how to pin an app; after that it stays empty, as its owner wants it (issue 60).
+     */
+    val appsFound: StateFlow<Boolean> = _appsFound
+
+    fun foundApps() {
+        if (_appsFound.value) return
+        prefs.edit { putBoolean(KEY_APPS_FOUND, true) }
+        _appsFound.value = true
+    }
+
+    private val _noteWritten = MutableStateFlow(prefs.getBoolean(KEY_NOTE_WRITTEN, false))
+    /** A note has been saved once: "Tap to write a note" has taught what it had to (issue 19). */
+    val noteWritten: StateFlow<Boolean> = _noteWritten
+
+    fun wroteNote() {
+        if (_noteWritten.value) return
+        prefs.edit { putBoolean(KEY_NOTE_WRITTEN, true) }
+        _noteWritten.value = true
+    }
+
     fun setPendingReview(weekStart: LocalDate?) {
         prefs.edit { putString(KEY_PENDING, weekStart?.toString()) }
         _pendingReview.value = weekStart
@@ -95,5 +118,7 @@ class AppState(context: Context) {
         const val KEY_TIP = "tip_index"
         const val KEY_PENDING = "pending_review_week"
         const val KEY_ANNOUNCED = "last_announced_week"
+        const val KEY_APPS_FOUND = "apps_found"
+        const val KEY_NOTE_WRITTEN = "note_written"
     }
 }

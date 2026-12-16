@@ -51,6 +51,7 @@ import com.focus.launcher.ui.theme.applyFocusWindow
 import com.focus.launcher.ui.theme.darkNow
 import com.focus.launcher.ui.theme.systemDark
 import com.focus.launcher.data.darkFor
+import com.focus.launcher.data.needsUsageAccess
 import com.focus.launcher.util.Perms
 import kotlin.math.abs
 import kotlin.math.absoluteValue
@@ -122,10 +123,11 @@ private fun Launcher(settings: Settings, homePresses: Flow<Unit>) {
 
     // Every return to the launcher: re-read permissions, refresh today's numbers (then keep them
     // ticking once a minute), and see whether a weekly review has come due.
-    LifecycleResumeEffect(settings.timersEnabled) {
+    LifecycleResumeEffect(settings.timersEnabled, settings.showScreenTime, settings.weeklyEnabled) {
         resumeCount++
         usageAccess = Perms.hasUsageAccess()
-        setupIncomplete = !Perms.isDefaultLauncher(context) || !usageAccess ||
+        // Usage access only counts while something switched on uses it (issue 69).
+        setupIncomplete = !Perms.isDefaultLauncher(context) || (!usageAccess && settings.needsUsageAccess()) ||
             (settings.timersEnabled && !Perms.isTimerServiceEnabled(context))
         val job = scope.launch {
             WeeklyReview.checkDue()
@@ -154,7 +156,12 @@ private fun Launcher(settings: Settings, homePresses: Flow<Unit>) {
     }
 
     // Arrived in the app list, by whichever way: that tip is learnt.
-    LaunchedEffect(pager.settledPage) { if (pager.settledPage == 1) Graph.state.did(Tip.SWIPE_LEFT) }
+    LaunchedEffect(pager.settledPage) {
+        if (pager.settledPage == 1) {
+            Graph.state.did(Tip.SWIPE_LEFT)
+            Graph.state.foundApps()
+        }
+    }
 
     LaunchedEffect(Unit) {
         homePresses.collect {
@@ -226,7 +233,7 @@ private fun Launcher(settings: Settings, homePresses: Flow<Unit>) {
                     today = today,
                     usageAccess = usageAccess,
                     setupIncomplete = setupIncomplete,
-                    pendingReview = pendingReview,
+                    pendingReview = pendingReview.takeIf { settings.weeklyEnabled }, // switched off: no "ready" line either
                     resumeCount = resumeCount,
                     onLaunch = launch,
                     onAppMenu = { Graph.state.did(Tip.APP_MENU); menuCorner = null; menuApp = it },
