@@ -1,5 +1,8 @@
 package com.focus.launcher.data
 
+import android.content.pm.LauncherApps
+import android.os.Build
+import android.os.Process
 import android.os.UserHandle
 
 /**
@@ -31,7 +34,7 @@ enum class AppPlace {
     NOWHERE,
 }
 
-/** `UserManager.USER_TYPE_PROFILE_PRIVATE` (API 35), written out so that this file can be unit tested. */
+/** `UserManager.USER_TYPE_PROFILE_PRIVATE` (API 35), written out so that the rules below can be unit tested. */
 const val USER_TYPE_PRIVATE = "android.os.usertype.profile.PRIVATE"
 
 /**
@@ -43,6 +46,29 @@ internal fun profileKind(isMain: Boolean, userType: String?): ProfileKind = when
     userType == USER_TYPE_PRIVATE -> ProfileKind.PRIVATE
     else -> ProfileKind.WORK
 }
+
+/**
+ * What kind of profile [user] is, as Android tells a launcher: one binder call on Android 15 and
+ * newer, none before (there is no private space before 15). Android answers only about profiles
+ * this app may see; [LauncherApps.getProfiles] lists the private space only to the default home
+ * app that declares ACCESS_HIDDEN_PROFILES.
+ */
+fun LauncherApps.kindOf(user: UserHandle): ProfileKind {
+    if (user == Process.myUserHandle()) return ProfileKind.PERSONAL
+    val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+        try {
+            getLauncherUserInfo(user)?.userType
+        } catch (_: Exception) {
+            null
+        }
+    } else {
+        null
+    }
+    return profileKind(isMain = false, userType = type)
+}
+
+/** True when one of the phone's profiles is a work profile. A private space alone is not one. */
+internal fun anyWorkProfile(kinds: List<ProfileKind>): Boolean = kinds.any { it == ProfileKind.WORK }
 
 /**
  * Where the apps of a profile may appear. A paused work profile keeps its apps listed, as before;

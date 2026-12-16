@@ -2,6 +2,8 @@ package com.focus.launcher.data
 
 import android.os.UserManager
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Which profile an app is in, and where Focus may list it (issue 15, Android 15's private space). */
@@ -24,6 +26,16 @@ class PrivateSpaceTest {
         assertEquals(ProfileKind.WORK, profileKind(isMain = false, userType = UserManager.USER_TYPE_PROFILE_CLONE))
         // Android 14 and older say nothing about the type.
         assertEquals(ProfileKind.WORK, profileKind(isMain = false, userType = null))
+    }
+
+    @Test fun `a private space alone is no work profile, so the calendar notes about one stay away`() {
+        assertFalse(anyWorkProfile(listOf(ProfileKind.PERSONAL)))
+        assertFalse(anyWorkProfile(listOf(ProfileKind.PERSONAL, ProfileKind.PRIVATE)))
+    }
+
+    @Test fun `a work profile counts, with or without a private space`() {
+        assertTrue(anyWorkProfile(listOf(ProfileKind.PERSONAL, ProfileKind.WORK)))
+        assertTrue(anyWorkProfile(listOf(ProfileKind.PERSONAL, ProfileKind.PRIVATE, ProfileKind.WORK)))
     }
 
     @Test fun `personal and work apps go everywhere, a paused work profile included`() {

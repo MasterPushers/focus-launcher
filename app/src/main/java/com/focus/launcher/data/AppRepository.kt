@@ -307,19 +307,7 @@ class AppRepository(
     }
 
     /** One binder call. Below Android 15 there is no private space, and every other profile is work. */
-    private fun kindOf(user: UserHandle): ProfileKind {
-        if (user == myUser) return ProfileKind.PERSONAL
-        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-            try {
-                launcherApps.getLauncherUserInfo(user)?.userType
-            } catch (_: Exception) {
-                null
-            }
-        } else {
-            null
-        }
-        return profileKind(isMain = false, userType = type)
-    }
+    private fun kindOf(user: UserHandle): ProfileKind = launcherApps.kindOf(user)
 
     private fun isPrivateUser(user: UserHandle?): Boolean =
         user != null && user != myUser && Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM &&

@@ -3,6 +3,7 @@ package com.focus.launcher.data
 import android.Manifest
 import android.content.ContentUris
 import android.content.Context
+import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.UserManager
@@ -111,9 +112,19 @@ object CalendarRepository {
         out.sortedWith(compareByDescending<CalendarInfo> { it.isPrimary }.thenBy { it.name.lowercase() }) + workCalendars(context)
     }
 
-    /** True when the phone has an Android Work profile (whose calendars live behind a separate door). */
+    /**
+     * True when the phone has an Android Work profile (whose calendars live behind a separate door).
+     * Android 15's private space is no work profile (issue 15): UserManager lists it among the
+     * profiles even to apps that may not see it, LauncherApps leaves it out, and to the default home
+     * app that may see it, LauncherApps says what it is.
+     */
     fun hasWorkProfile(context: Context): Boolean = try {
-        (context.getSystemService(UserManager::class.java)?.userProfiles?.size ?: 1) > 1
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            (context.getSystemService(UserManager::class.java)?.userProfiles?.size ?: 1) > 1
+        } else {
+            val launcherApps = context.getSystemService(LauncherApps::class.java)
+            anyWorkProfile(launcherApps.profiles.map { launcherApps.kindOf(it) })
+        }
     } catch (_: Exception) {
         false
     }
