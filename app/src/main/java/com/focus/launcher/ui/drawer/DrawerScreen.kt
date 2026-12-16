@@ -1,5 +1,9 @@
 package com.focus.launcher.ui.drawer
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -195,6 +199,8 @@ fun DrawerScreen(
         if (query.isBlank() || folders.isEmpty()) emptyList()
         else rankMatches(groupIntoFolders(visible, folders) { it.key }.folders, normalize(query), { capitals(it.first.name) }) { normalize(it.first.name) }
     }
+    // A sum typed into the search (issue 60): its answer is the first row, and a tap copies it.
+    val calculation = remember(query) { if (searching) calculate(query) else null }
     val shownFolders = if (searching) rankedFolders.map { it.second } else if (listHidden) emptyList() else grouping.folders
     val recent = remember(inProfile, settings.showRecentInstalls, listHidden) {
         if (!settings.showRecentInstalls || listHidden) emptyList()
@@ -241,8 +247,9 @@ fun DrawerScreen(
     }
     // Optional: open the app as soon as the search narrows down to exactly one (by name; see soleMatch).
     // A folder whose name holds the words may be what is wanted: then nothing opens by itself.
+    // Nor does anything open while the search is a sum: its answer is what was asked for.
     LaunchedEffect(ranked, rankedFolders, query) {
-        if (settings.autoLaunch && isActive && query.trim().length >= 2 && rankedFolders.none { it.first <= RANK_INSIDE }) {
+        if (settings.autoLaunch && isActive && calculation == null && query.trim().length >= 2 && rankedFolders.none { it.first <= RANK_INSIDE }) {
             soleMatch(ranked)?.let(onLaunch)
         }
     }
@@ -277,12 +284,13 @@ fun DrawerScreen(
                     imeAction = ImeAction.Go,
                 ),
                 // Go opens the best match; with only a folder matching it opens that; with nothing
-                // matching, it searches the web for the words.
+                // matching, it searches the web for the words. A sum's answer comes first: Go copies it.
                 keyboardActions = KeyboardActions(onAny = {
                     if (searching) {
                         val app = results.firstOrNull()
                         val folder = shownFolders.firstOrNull()?.first
                         when {
+                            calculation != null -> copyAnswer(context, calculation)
                             app != null -> onLaunch(app)
                             folder != null -> {
                                 open = open + folder.id
@@ -338,6 +346,9 @@ fun DrawerScreen(
                 },
                 state = listState,
             ) {
+                if (calculation != null) {
+                    item(key = "calc") { CalculationRow(calculation) { copyAnswer(context, calculation) } }
+                }
                 if (!searching && recent.isNotEmpty()) {
                     item(key = "label:recent") { SectionLabel("Installed in the last 24 hours") }
                     items(recent, key = { "recent:" + it.key }) { app ->
@@ -350,7 +361,7 @@ fun DrawerScreen(
                     AppRow(app, settings, today, showIndex, onLaunch, onAppMenu)
                 }
                 if (searching) folderItems(shownFolders, open, settings, today, showIndex, toggle, onLaunch, onAppMenu, onFolderMenu)
-                if (results.isEmpty() && shownFolders.isEmpty() && !listHidden) {
+                if (results.isEmpty() && shownFolders.isEmpty() && !listHidden && calculation == null) {
                     item(key = "empty") {
                         T(
                             if (!loaded) "Loading…" else if (searching) "No app matches “${query.trim()}”" else "No apps",
@@ -490,6 +501,28 @@ private fun Modifier.swipeDownToClose(list: LazyListState, enabled: Boolean, isA
             }
         }
     }
+
+/** "12 × 3 = 36", at the top of the results. A tap copies the answer. */
+@Composable
+private fun CalculationRow(calc: Calculation, onCopy: () -> Unit) {
+    val c = LocalFocusColors.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .press(onClick = onCopy)
+            .padding(start = ROW_START, end = 30.dp, top = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        T("${calc.expression} = ${calc.result}", Modifier.weight(1f), size = 20.sp, maxLines = 3, lineHeight = 26.sp)
+        T("Copy", size = 13.sp, color = c.dim, maxLines = 1)
+    }
+}
+
+private fun copyAnswer(context: Context, calc: Calculation) {
+    context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Result", calc.result))
+    Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+}
 
 @Composable
 private fun SectionLabel(text: String, top: Int = 10) {
