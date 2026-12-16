@@ -60,6 +60,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.focus.launcher.Graph
 import com.focus.launcher.data.AppEntry
 import com.focus.launcher.data.AppFolder
@@ -73,7 +74,6 @@ import com.focus.launcher.ui.components.ChoiceDialog
 import com.focus.launcher.ui.components.Hairline
 import com.focus.launcher.ui.components.Label
 import com.focus.launcher.ui.components.T
-import com.focus.launcher.ui.components.TabChip
 import com.focus.launcher.ui.components.VSpace
 import com.focus.launcher.ui.components.WorkBadge
 import com.focus.launcher.ui.components.focusTextStyle
@@ -95,6 +95,8 @@ private const val DAY_MS = 86_400_000L
  * Page two of the launcher: a search bar, the apps installed in the last 24 hours, and every app
  * as a plain list. With a work profile the list splits into Personal / Work tabs; "Sort" orders it
  * A–Z, by most used or by last used. Search always covers both profiles. No icons anywhere.
+ * Android 15's private space gets a Private tab (issue 15, `ProfileTabs.kt`); its apps are listed
+ * there and nowhere else, not in the search either.
  * Folders (issue 64) sit above the apps, by name, closed until tapped; an app in a folder is shown
  * inside it, not a second time in the list. Long-press a row, folder or app, for its menu.
  */
@@ -129,11 +131,36 @@ fun DrawerScreen(
     val searching = query.isNotBlank()
 
     val hasWork = remember(visible) { visible.any { it.isWorkProfile } }
-    var showWork by remember { mutableStateOf(false) }
-    // The tab choice only counts while there is a work profile to show.
-    val workTab = hasWork && showWork
-    val inProfile = remember(visible, hasWork, workTab) {
-        if (hasWork) visible.filter { it.isWorkProfile == workTab } else visible
+    // Android 15's private space: null without one. Its apps never come in through `apps`, and
+    // carry no install time, so "Installed in the last 24 hours" never lists them.
+    val space by Graph.apps.privateSpace.collectAsStateWithLifecycle()
+    var tab by remember { mutableStateOf(DrawerTab.PERSONAL) }
+    // Found through the search while Android hides the locked space: its tab stays for this visit.
+    var askedPrivate by remember { mutableStateOf(false) }
+    val tabs = drawerTabs(hasWork, showsPrivateTab(space != null, space?.locked == true, space?.hiddenWhileLocked == true, askedPrivate))
+    // The tab choice only counts while that tab is there.
+    val shown = shownTab(tab, tabs)
+    val workTab = shown == DrawerTab.WORK
+    val privateTab = shown == DrawerTab.PRIVATE
+    val inProfile = remember(visible, hasWork, workTab, privateTab, space) {
+        when {
+            privateTab -> space?.apps.orEmpty()
+            hasWork -> visible.filter { it.isWorkProfile == workTab }
+            else -> visible
+        }
+    }
+    // The private space's own rows: "locked" on its tab, or the space itself as a search result.
+    val privateLocked = privateTab && !searching && space?.locked == true
+    val privateFound = searching && space != null && looksForPrivateSpace(query)
+    // Opening the drawer checks the private space is as shown. Leaving it hides a space that was
+    // only found through the search; the tab choice stays, as Work's does (Android's PIN screen
+    // can take the launcher off the screen, and after it the Private tab should be waiting).
+    LaunchedEffect(isActive) {
+        if (isActive) {
+            withContext(Dispatchers.IO) { Graph.apps.checkPrivateSpace() }
+        } else {
+            askedPrivate = false
+        }
     }
 
     val sort = settings.drawerSort
@@ -156,8 +183,8 @@ fun DrawerScreen(
     val sorted = remember(inProfile, sort, stats) {
         when (sort) {
             DrawerSort.ALPHA -> inProfile
-            DrawerSort.MOST_USED -> inProfile.sortedByDescending { if (it.isWorkProfile) 0L else stats[it.packageName]?.first ?: 0L }
-            DrawerSort.RECENT -> inProfile.sortedByDescending { if (it.isWorkProfile) 0L else stats[it.packageName]?.second ?: 0L }
+            DrawerSort.MOST_USED -> inProfile.sortedByDescending { if (!it.isPersonal) 0L else stats[it.packageName]?.first ?: 0L }
+            DrawerSort.RECENT -> inProfile.sortedByDescending { if (!it.isPersonal) 0L else stats[it.packageName]?.second ?: 0L }
         }
     }
     // Folders, by name. Each shows the apps of this tab that are in it, in the list's order; one
@@ -214,7 +241,7 @@ fun DrawerScreen(
         }
     }
     // stats is a key too: when it arrives the list reorders, and a keyed list would follow the old top row.
-    LaunchedEffect(query, workTab, sort, stats) { listState.scrollToItem(0) }
+    LaunchedEffect(query, shown, sort, stats) { listState.scrollToItem(0) }
     // A new folder's row goes in above the row at the top, and the list would keep that row at the
     // top, leaving the new folder just out of sight. At the top of the list, show it.
     val folderCount = grouping.folders.size
@@ -290,16 +317,18 @@ fun DrawerScreen(
         // Tabs and sort. Chips and the sort text carry their own padding, so both edges land on 30dp.
         if (!searching) {
             Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (hasWork) {
-                    TabChip("Personal", !workTab) { showWork = false }
-                    TabChip("Work", workTab) { showWork = true }
-                }
+                ProfileTabs(tabs, shown) { tab = it }
                 Spacer(Modifier.weight(1f))
-                T(
-                    "Sort: ${sort.label}",
-                    Modifier.press { sortDialog = true }.padding(horizontal = 12.dp, vertical = 8.dp),
-                    size = 13.sp, color = c.dim, maxLines = 1,
-                )
+                // On the Private tab "Lock" takes the place of "Sort": private apps have no usage to sort by.
+                if (privateTab) {
+                    if (space?.locked == false) PrivateLockButton { lockPrivateSpace(context, true) }
+                } else {
+                    T(
+                        "Sort: ${sort.label}",
+                        Modifier.press { sortDialog = true }.padding(horizontal = 12.dp, vertical = 8.dp),
+                        size = 13.sp, color = c.dim, maxLines = 1,
+                    )
+                }
             }
         }
 
@@ -325,7 +354,18 @@ fun DrawerScreen(
                     AppRow(app, settings, today, showIndex, onLaunch, onAppMenu)
                 }
                 if (searching) folderItems(shownFolders, open, settings, today, showIndex, toggle, onLaunch, onAppMenu, onFolderMenu)
-                if (results.isEmpty() && shownFolders.isEmpty()) {
+                if (privateLocked) privateLockedItem { lockPrivateSpace(context, false) }
+                if (privateFound) {
+                    privateSearchItem(space?.locked == true) {
+                        onQueryChange("")
+                        tab = DrawerTab.PRIVATE
+                        askedPrivate = true
+                        focusManager.clearFocus()
+                        keyboard?.hide()
+                        if (space?.locked == true) lockPrivateSpace(context, false)
+                    }
+                }
+                if (results.isEmpty() && shownFolders.isEmpty() && !privateLocked && !privateFound) {
                     item(key = "empty") {
                         T(
                             if (!loaded) "Loading…" else if (searching) "No app matches “${query.trim()}”" else "No apps",
