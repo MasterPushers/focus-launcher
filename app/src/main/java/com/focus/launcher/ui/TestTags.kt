@@ -11,4 +11,5 @@ object TestTags {
     const val APP_SEARCH = "app_search"
     const val WALL = "wall"
     const val VISIT_CARD = "visit_card"
+    const val PIN_CARD = "pin_card"
 }

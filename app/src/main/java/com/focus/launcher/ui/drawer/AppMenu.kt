@@ -25,6 +25,7 @@ import com.focus.launcher.data.MAX_FAVORITES
 import com.focus.launcher.data.Settings
 import com.focus.launcher.data.createFolderWith
 import com.focus.launcher.data.folderOf
+import com.focus.launcher.data.isShortcutKey
 import com.focus.launcher.data.shownFavorites
 import com.focus.launcher.service.FocusAccessibilityService
 import com.focus.launcher.ui.components.ChoiceDialog
@@ -51,6 +52,7 @@ private enum class Sub { NONE, TIMER, RENAME, REPLACE, SHORTCUT, FOLDER, NEW_FOL
  *
  * With Focus as the default home, the app's own shortcuts ("New event", a recent contact; issue 14)
  * come first, right under its name. They open through [onLaunch], the same timer gate as the app.
+ * A shortcut pinned to the app list has a menu of its own ([PinnedShortcutMenu]).
  */
 @Composable
 fun AppMenu(
@@ -62,6 +64,10 @@ fun AppMenu(
     onLaunch: (AppEntry) -> Unit,
     corner: Boolean? = null,
 ) {
+    if (isShortcutKey(app.key)) {
+        PinnedShortcutMenu(app, settings, today, onDismiss)
+        return
+    }
     val context = LocalContext.current
     var sub by remember { mutableStateOf(Sub.NONE) }
     // Read as the menu opens, off the main thread; empty while Focus is not the default home.

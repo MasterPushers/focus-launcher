@@ -3,6 +3,7 @@ package com.focus.launcher.data
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -68,5 +69,39 @@ class ShortcutsTest {
 
     @Test fun `none stays none`() {
         assertEquals(emptyList<String>(), pick())
+    }
+
+    @Test fun `removing one pin keeps the others, in order`() {
+        assertEquals(listOf("a", "c"), idsAfterRemoving(listOf("a", "b", "c"), "b"))
+        assertEquals(listOf("a", "b"), idsAfterRemoving(listOf("a", "b", "a"), "x"))
+        assertEquals(emptyList<String>(), idsAfterRemoving(listOf("b"), "b"))
+    }
+
+    private val order = byName<Pair<String, String>>({ it.first }, { it.second })
+
+    @Test fun `names are ordered as people read them, then by key`() {
+        val sorted = listOf("b" to "1", "Éclair" to "2", "apple" to "3", "eclair" to "1", "Apple" to "0").sortedWith(order)
+        // Case and accents do not count; the key settles a tie.
+        assertEquals(listOf("Apple" to "0", "apple" to "3", "b" to "1", "eclair" to "1", "Éclair" to "2"), sorted)
+    }
+
+    @Test fun `pinned shortcuts are merged into the app list in its order`() {
+        val apps = listOf("Calendar" to "a1", "Contacts" to "a2", "Phone" to "a3")
+        val pinned = listOf("Alex" to "s1", "Mom" to "s2", "Weather" to "s3")
+        assertEquals(
+            listOf("Alex", "Calendar", "Contacts", "Mom", "Phone", "Weather"),
+            mergeSorted(apps, pinned, order).map { it.first },
+        )
+    }
+
+    @Test fun `on a tie the app comes first`() {
+        val merged = mergeSorted(listOf("Mail" to "z"), listOf("mail" to "a"), compareBy<Pair<String, String>> { it.first.lowercase() })
+        assertEquals(listOf("Mail" to "z", "mail" to "a"), merged)
+    }
+
+    @Test fun `with no pinned shortcuts the app list is the very same list`() {
+        val apps = listOf("Calendar" to "a1")
+        assertSame(apps, mergeSorted(apps, emptyList(), order))
+        assertEquals(apps, mergeSorted(emptyList(), apps, order))
     }
 }

@@ -35,6 +35,8 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.focus.launcher.data.AppEntry
+import com.focus.launcher.data.appListOrder
+import com.focus.launcher.data.mergeSorted
 import com.focus.launcher.data.Settings
 import com.focus.launcher.data.folder
 import com.focus.launcher.service.WeeklyReview
@@ -98,6 +100,9 @@ private fun Launcher(settings: Settings, homePresses: Flow<Unit>) {
     val scope = rememberCoroutineScope()
 
     val apps by Graph.apps.apps.collectAsStateWithLifecycle()
+    // Shortcuts pinned from other apps (issues 14, 37) are rows of the app list, in its order.
+    val pinned by Graph.shortcuts.pinned.collectAsStateWithLifecycle()
+    val listed = remember(apps, pinned) { mergeSorted(apps, pinned, appListOrder()) }
     val loaded by Graph.apps.loaded.collectAsStateWithLifecycle()
     val today by Graph.usage.today.collectAsStateWithLifecycle()
     val pendingReview by Graph.state.pendingReview.collectAsStateWithLifecycle()
@@ -125,6 +130,7 @@ private fun Launcher(settings: Settings, homePresses: Flow<Unit>) {
     // ticking once a minute), and see whether a weekly review has come due.
     LifecycleResumeEffect(settings.timersEnabled, settings.showScreenTime, settings.weeklyEnabled) {
         resumeCount++
+        Graph.shortcuts.recheck()
         usageAccess = Perms.hasUsageAccess()
         // Usage access only counts while something switched on uses it (issue 69).
         setupIncomplete = !Perms.isDefaultLauncher(context) || (!usageAccess && settings.needsUsageAccess()) ||
@@ -249,7 +255,7 @@ private fun Launcher(settings: Settings, homePresses: Flow<Unit>) {
             } else {
                 DrawerScreen(
                     settings = settings,
-                    apps = apps,
+                    apps = listed,
                     loaded = loaded,
                     today = today,
                     query = query,

@@ -89,6 +89,20 @@
             android:taskAffinity="com.focus.launcher.visit"
             android:theme="@style/Theme.Focus.Card" />
 
+        <!-- "Add to home screen" in another app (a contact, a web page): Android asks the default
+             home screen to confirm, and this see-through card does. Shortcuts only: Focus hosts no
+             widgets, so it does not offer to confirm one (no CONFIRM_PIN_APPWIDGET). -->
+        <activity
+            android:name=".PinShortcutActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:taskAffinity="com.focus.launcher.pin"
+            android:theme="@style/Theme.Focus.Card">
+            <intent-filter>
+                <action android:name="android.content.pm.action.CONFIRM_PIN_SHORTCUT" />
+            </intent-filter>
+        </activity>
+
         <service
             android:name=".service.FocusAccessibilityService"
             android:exported="true"

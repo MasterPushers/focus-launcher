@@ -1,8 +1,11 @@
 package com.focus.launcher.data
 
+import java.text.Collator
+
 /*
  * App shortcuts (issues 14 and 37), the parts that need no Android: how a shortcut is named inside
- * Focus, and which of an app's shortcuts its menu shows. [ShortcutRepository] reads them.
+ * Focus, which of an app's shortcuts its menu shows, and how pinned ones join the app list.
+ * [ShortcutRepository] reads them.
  *
  * A shortcut travels through Focus as an [AppEntry] whose key is a [shortcutKey] and whose package
  * is the app that published it. So the app's timer, its wall and its visits apply to the shortcut
@@ -70,5 +73,37 @@ fun <T> menuShortcuts(
             out += shortcut
         }
     }
+    return out
+}
+
+/** The ids a package keeps pinned once [removed] is taken off: what `LauncherApps.pinShortcuts` is given. */
+fun idsAfterRemoving(pinned: List<String>, removed: String): List<String> = pinned.filter { it != removed }.distinct()
+
+/**
+ * The app list's order: by name as people read it (case and accents aside), then by key. The same
+ * order [AppRepository.apps] is in, so pinned shortcuts can be merged into it ([mergeSorted]).
+ */
+fun <T> byName(name: (T) -> String, key: (T) -> String): Comparator<T> {
+    val collator = Collator.getInstance().apply { strength = Collator.PRIMARY }
+    return Comparator { a, b -> collator.compare(name(a), name(b)).takeIf { it != 0 } ?: key(a).compareTo(key(b)) }
+}
+
+fun appListOrder(): Comparator<AppEntry> = byName({ it.label }, { it.key })
+
+/**
+ * Two lists, each already in [order], as one list in that order; on a tie the item of [a] comes
+ * first. With nothing to add, [a] itself comes back, so the app list stays the same object.
+ */
+fun <T> mergeSorted(a: List<T>, b: List<T>, order: Comparator<in T>): List<T> {
+    if (b.isEmpty()) return a
+    if (a.isEmpty()) return b
+    val out = ArrayList<T>(a.size + b.size)
+    var i = 0
+    var j = 0
+    while (i < a.size && j < b.size) {
+        out += if (order.compare(b[j], a[i]) < 0) b[j++] else a[i++]
+    }
+    while (i < a.size) out += a[i++]
+    while (j < b.size) out += b[j++]
     return out
 }

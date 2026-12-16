@@ -26,7 +26,7 @@ object Graph {
     val usage: UsageRepository by lazy { UsageRepository(app) { apps } }
     val limits: LimitManager by lazy { LimitManager(app, settings, apps) }
     val state: AppState by lazy { AppState(app) }
-    val shortcuts: ShortcutRepository by lazy { ShortcutRepository(app) { apps } }
+    val shortcuts: ShortcutRepository by lazy { ShortcutRepository(app, scope) { apps } }
 
     fun init(application: Application) {
         app = application
