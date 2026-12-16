@@ -16,6 +16,7 @@ import com.focus.launcher.ui.block.VisitCard
 import com.focus.launcher.ui.block.VisitRequest
 import com.focus.launcher.ui.block.VisitScreen
 import com.focus.launcher.ui.launchOptions
+import com.focus.launcher.ui.launchTarget
 import com.focus.launcher.ui.start
 import com.focus.launcher.ui.theme.FocusTheme
 import com.focus.launcher.ui.theme.applyCardWindow
@@ -101,7 +102,7 @@ class VisitActivity : ComponentActivity() {
             // The app is right underneath and was never left; the service takes it from here.
             FocusAccessibilityService.backTo(pkg)
         } else {
-            val entry = current.appKey?.let { Graph.apps.byKey(it) } ?: Graph.apps.byPackage(pkg)
+            val entry = launchTarget(current.appKey, pkg)
             if (entry != null) start(this, entry)
             else packageManager.getLaunchIntentForPackage(pkg)?.let { startActivity(it, launchOptions(this)) }
         }

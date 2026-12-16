@@ -19,6 +19,7 @@ import com.focus.launcher.data.AppEntry
 import com.focus.launcher.data.AppLimit
 import com.focus.launcher.data.LaunchAnimation
 import com.focus.launcher.data.VisitStep
+import com.focus.launcher.data.isShortcutKey
 import com.focus.launcher.ui.block.VisitCard
 import com.focus.launcher.util.Perms
 import java.time.LocalDate
@@ -181,10 +182,21 @@ private fun firefoxSearch(context: Context): Intent? {
         .takeIf { it.resolveActivity(pm) != null }
 }
 
-/** Opens [entry] right now, no questions asked. Used once the gate (or the wall) has said yes. */
+/**
+ * What the wall or the visit card opens once it says yes: the app or the app's shortcut that was
+ * tapped ([appKey]), else the app of [pkg].
+ */
+fun launchTarget(appKey: String?, pkg: String): AppEntry? =
+    appKey?.let { if (isShortcutKey(it)) Graph.shortcuts.byKey(it) else Graph.apps.byKey(it) } ?: Graph.apps.byPackage(pkg)
+
+/**
+ * Opens [entry] right now, no questions asked. Used once the gate (or the wall) has said yes. An
+ * app's shortcut (issue 14) opens the shortcut; its app's timer has already been passed.
+ */
 fun start(context: Context, entry: AppEntry) {
     val began = SystemClock.uptimeMillis()
-    val ok = Graph.apps.launch(entry, options = launchOptions(context))
+    val ok = if (isShortcutKey(entry.key)) Graph.shortcuts.start(entry, launchOptions(context))
+    else Graph.apps.launch(entry, options = launchOptions(context))
     // One line per launch: how long the launcher itself took to hand the request to Android.
     // `adb logcat -s FocusLaunch` shows it next to the system's own "Displayed ... +NNNms".
     Log.i("FocusLaunch", "${entry.packageName} requested in ${SystemClock.uptimeMillis() - began} ms")

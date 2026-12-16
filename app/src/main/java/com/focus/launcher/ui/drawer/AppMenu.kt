@@ -9,6 +9,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -24,6 +25,7 @@ import com.focus.launcher.data.MAX_FAVORITES
 import com.focus.launcher.data.Settings
 import com.focus.launcher.data.createFolderWith
 import com.focus.launcher.data.folderOf
+import com.focus.launcher.data.isShortcutKey
 import com.focus.launcher.data.shownFavorites
 import com.focus.launcher.service.FocusAccessibilityService
 import com.focus.launcher.ui.components.ChoiceDialog
@@ -32,17 +34,25 @@ import com.focus.launcher.ui.components.Hairline
 import com.focus.launcher.ui.components.MenuRow
 import com.focus.launcher.ui.components.T
 import com.focus.launcher.ui.components.TextInputDialog
+import com.focus.launcher.ui.components.hasColourGlyphs
+import com.focus.launcher.ui.components.monochrome
 import com.focus.launcher.ui.home.ShortcutPicker
 import com.focus.launcher.ui.theme.LocalFocusColors
 import com.focus.launcher.util.Perms
 import com.focus.launcher.util.formatDuration
 import com.focus.launcher.util.formatMinutes
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private enum class Sub { NONE, TIMER, RENAME, REPLACE, SHORTCUT, FOLDER, NEW_FOLDER }
 
 /**
  * The long-press menu of an app, on the home screen and in the drawer alike. Opened from a corner
  * shortcut ([corner]: true = left, false = right), it starts with "Change shortcut".
+ *
+ * With Focus as the default home, the app's own shortcuts ("New event", a recent contact; issue 14)
+ * come first, right under its name. They open through [onLaunch], the same timer gate as the app.
+ * A shortcut pinned to the app list has a menu of its own ([PinnedShortcutMenu]).
  */
 @Composable
 fun AppMenu(
@@ -51,10 +61,19 @@ fun AppMenu(
     today: DayUsage?,
     onDismiss: () -> Unit,
     onOpenSetup: () -> Unit,
+    onLaunch: (AppEntry) -> Unit,
     corner: Boolean? = null,
 ) {
+    if (isShortcutKey(app.key)) {
+        PinnedShortcutMenu(app, settings, today, onDismiss)
+        return
+    }
     val context = LocalContext.current
     var sub by remember { mutableStateOf(Sub.NONE) }
+    // Read as the menu opens, off the main thread; empty while Focus is not the default home.
+    val shortcuts by produceState(emptyList<AppEntry>(), app.key) {
+        value = withContext(Dispatchers.IO) { Graph.shortcuts.forMenu(app) }
+    }
 
     val installed by Graph.apps.apps.collectAsStateWithLifecycle()
     // Pinned folders take places on the home screen too; they must survive this list being written back.
@@ -73,7 +92,15 @@ fun AppMenu(
                 if (limit != null) add("limit ${formatMinutes(limit.minutes)}")
             }.joinToString("  ·  ").ifEmpty { null }
 
-            FocusDialog(onDismiss, title = app.label, subtitle = status) {
+            // Four shortcuts on top of the usual rows can be taller than the screen: then it scrolls.
+            FocusDialog(onDismiss, title = app.label, subtitle = status, scrolls = true) {
+                for (shortcut in shortcuts) {
+                    MenuRow(shortcut.label, if (hasColourGlyphs(shortcut.label)) Modifier.monochrome() else Modifier) {
+                        onLaunch(shortcut)
+                        onDismiss()
+                    }
+                }
+                if (shortcuts.isNotEmpty()) Hairline()
                 if (corner != null) {
                     MenuRow("Change shortcut", detail = if (corner) "bottom left" else "bottom right") { sub = Sub.SHORTCUT }
                 }

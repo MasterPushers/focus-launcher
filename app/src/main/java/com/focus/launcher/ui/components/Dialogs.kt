@@ -60,6 +60,8 @@ fun FocusDialog(
     title: String? = null,
     subtitle: String? = null,
     tall: Boolean = false,
+    /** The whole panel, title included, scrolls when it is taller than there is room for. Not with weighted content. */
+    scrolls: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -71,6 +73,7 @@ fun FocusDialog(
                 .then(if (tall) Modifier.fillMaxHeight(0.82f) else Modifier.heightIn(max = 600.dp))
                 .background(c.bg)
                 .border(1.dp, c.faint)
+                .then(if (scrolls) Modifier.verticalScroll(rememberScrollState()) else Modifier)
                 .padding(vertical = 10.dp),
         ) {
             if (title != null) {

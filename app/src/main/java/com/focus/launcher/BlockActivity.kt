@@ -14,6 +14,7 @@ import com.focus.launcher.service.FocusAccessibilityService
 import com.focus.launcher.ui.block.BlockRequest
 import com.focus.launcher.ui.block.BlockScreen
 import com.focus.launcher.ui.launchOptions
+import com.focus.launcher.ui.launchTarget
 import com.focus.launcher.ui.start
 import com.focus.launcher.ui.theme.FocusTheme
 import com.focus.launcher.ui.theme.applyFocusWindow
@@ -97,7 +98,7 @@ class BlockActivity : ComponentActivity() {
 
     private fun resume(current: BlockRequest) {
         if (!current.midSession) {
-            val entry = current.appKey?.let { Graph.apps.byKey(it) } ?: Graph.apps.byPackage(current.packageName)
+            val entry = launchTarget(current.appKey, current.packageName)
             if (entry != null) start(this, entry)
             else packageManager.getLaunchIntentForPackage(current.packageName)?.let { startActivity(it, launchOptions(this)) }
         }

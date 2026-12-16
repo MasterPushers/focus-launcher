@@ -655,6 +655,7 @@ private fun AppRow(
         val name = if (hasColourGlyphs(app.label)) Modifier.weight(1f).monochrome() else Modifier.weight(1f)
         T(app.label, name, size = size.sp, color = if (spent) c.faint else c.fg, maxLines = 1)
         if (app.isWorkProfile) WorkBadge()
+        ShortcutOwner(app, faded = spent)
         if (limit != null && settings.showUsageInDrawer) {
             T("${formatDuration(used)} / ${formatMinutes(limit.minutes)}", size = 13.sp, color = if (spent) c.faint else c.dim, maxLines = 1)
         }

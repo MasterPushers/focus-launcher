@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- "Dummy Game": Android files it as a game, so Focus must give it the automatic daily limit. -->
+<!-- "Dummy Game": Android files it as a game, so Focus must give it the automatic daily limit.
+     It also has shortcuts (Focus issues 14 and 37): a fixed one, "Bonus level", and PinActivity,
+     which asks the home screen to pin another one, "Level 9", the way "Add to home screen" in
+     Contacts or a browser does. Both open BonusActivity, which says which one it is. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application
         android:appCategory="game"
@@ -12,6 +15,16 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
+        <activity
+            android:name=".BonusActivity"
+            android:exported="true" />
+        <!-- Started by hand: adb shell am start -n dev.focus.fixture.game/.PinActivity -->
+        <activity
+            android:name=".PinActivity"
+            android:exported="true" />
     </application>
 </manifest>
