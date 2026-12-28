@@ -894,3 +894,12 @@ and the restored note were all there).
   16. Build on the branch (run 43058725217) took the Debian route while Ubuntu was still down
   ("rsvg-convert version 2.60.0") and passed.
 
+
+## 2026-12-28 · Question: an agent that places phone calls from the owner's own number
+- **Asked:** a tool that lets his agent call people from his personal number and make enquiries.
+- **Done:** research only, no code. Proposed as a separate project, not part of Focus: Focus has no
+  INTERNET permission, and an ordinary Android app cannot capture call audio (that needs the
+  privileged `CAPTURE_AUDIO_OUTPUT` permission). Suggested route: a computer acting as a Bluetooth
+  hands-free unit for the phone, exposed to the agent as an MCP server.
+- **Verified:** by reading sources only. Nothing was run on a computer or a phone.
+- **Open:** whether he wants it built, and where it should live.
